@@ -1,0 +1,122 @@
+@startuml
+title Smart City Web Application — ER Diagram (Logical)
+
+skinparam linetype ortho
+hide methods
+hide stereotypes
+
+entity "USERS" as USERS {
+  * id : uuid <<PK>>
+  --
+  name : varchar
+  email : varchar <<UK>>
+  password_hash : varchar
+  role : varchar <<ADMIN|VISITOR|STUDENT|JOBSEEKER|BUSINESS>>
+  created_at : timestamp
+}
+
+entity "SESSIONS" as SESSIONS {
+  * id : uuid <<PK>>
+  --
+  user_id : uuid <<FK USERS.id>>
+  issued_at : timestamp
+  expires_at : timestamp
+}
+
+entity "CATEGORIES" as CATEGORIES {
+  * id : uuid <<PK>>
+  --
+  name : varchar
+  module : varchar <<tourism|student|job|business>>
+}
+
+entity "PLACES" as PLACES {
+  * id : uuid <<PK>>
+  --
+  name : varchar
+  description : text
+  lat : decimal
+  lng : decimal
+  address : varchar
+  category_id : uuid <<FK CATEGORIES.id>>
+  rating : float
+  website : varchar
+  phone : varchar
+  type : varchar <<HOTEL|RESTAURANT|ATTRACTION>>
+  stars : int <<nullable>>
+  cuisine : varchar <<nullable>>
+  opening_hours : varchar <<nullable>>
+}
+
+entity "INSTITUTIONS" as INSTITUTIONS {
+  * id : uuid <<PK>>
+  --
+  name : varchar
+  type : varchar <<UNIVERSITY|COLLEGE|LIBRARY>>
+  lat : decimal
+  lng : decimal
+  address : varchar
+  website : varchar
+  category_id : uuid <<FK CATEGORIES.id>>
+}
+
+entity "COMPANIES" as COMPANIES {
+  * id : uuid <<PK>>
+  --
+  name : varchar
+  industry : varchar
+  website : varchar
+}
+
+entity "JOB_POSTINGS" as JOB_POSTINGS {
+  * id : uuid <<PK>>
+  --
+  company_id : uuid <<FK COMPANIES.id>>
+  title : varchar
+  description : text
+  location : varchar
+  employment_type : varchar
+  posted_at : timestamp
+  apply_url : varchar
+}
+
+entity "BUSINESS_CENTERS" as BUSINESS_CENTERS {
+  * id : uuid <<PK>>
+  --
+  name : varchar
+  lat : decimal
+  lng : decimal
+  address : varchar
+  info : text
+  category_id : uuid <<FK CATEGORIES.id>>
+}
+
+entity "REVIEWS" as REVIEWS {
+  * id : uuid <<PK>>
+  --
+  user_id : uuid <<FK USERS.id>>
+  place_id : uuid <<FK PLACES.id>>
+  score : int
+  comment : text
+  created_at : timestamp
+}
+
+entity "FAVOURITES" as FAVOURITES {
+  * id : uuid <<PK>>
+  --
+  user_id : uuid <<FK USERS.id>>
+  target_id : uuid
+  target_type : varchar <<PLACE|JOB_POSTING|INSTITUTION|BUSINESS_CENTER>>
+  saved_at : timestamp
+}
+
+USERS ||--o{ SESSIONS : has
+USERS ||--o{ REVIEWS : writes
+USERS ||--o{ FAVOURITES : saves
+CATEGORIES ||--o{ PLACES : categorizes
+CATEGORIES ||--o{ INSTITUTIONS : categorizes
+CATEGORIES ||--o{ BUSINESS_CENTERS : categorizes
+PLACES ||--o{ REVIEWS : receives
+COMPANIES ||--o{ JOB_POSTINGS : offers
+
+@enduml

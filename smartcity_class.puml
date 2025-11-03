@@ -1,0 +1,133 @@
+@startuml
+title Smart City Web Application — Class Diagram
+
+skinparam shadowing false
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #111827
+}
+hide circle
+' show methods
+
+class User {
+  +UUID id
+  +String name
+  +String email
+  -String passwordHash
+  +Role role
+  +DateTime createdAt
+  ..Behaviors..
+  +login()
+  +resetPassword()
+}
+
+class Admin {
+  +approveSubmission()
+  +banUser()
+}
+User <|-- Admin
+
+class Session {
+  +UUID id
+  +UUID userId
+  +DateTime issuedAt
+  +DateTime expiresAt
+}
+User "1" -- "0..*" Session : creates >
+
+abstract class Place {
+  +UUID id
+  +String name
+  +String description
+  +Location location
+  +Category category
+  +List<String> photos
+  +float rating
+}
+
+class Hotel {
+  +int stars
+  +String phone
+  +String website
+}
+class Restaurant {
+  +String cuisine
+  +String phone
+  +String website
+}
+class Attraction {
+  +String type
+  +String openingHours
+  +String website
+}
+
+Place <|-- Hotel
+Place <|-- Restaurant
+Place <|-- Attraction
+
+class Review {
+  +UUID id
+  +int score
+  +String comment
+  +DateTime createdAt
+}
+User "1" -- "0..*" Review : writes >
+Place "1" -- "0..*" Review : receives >
+
+class Institution {
+  +UUID id
+  +String name
+  +String type  <<University/College/Library>>
+  +Location location
+  +String website
+}
+
+class Company {
+  +UUID id
+  +String name
+  +String industry
+  +String website
+}
+class JobPosting {
+  +UUID id
+  +String title
+  +String description
+  +String location
+  +String employmentType
+  +DateTime postedAt
+  +apply(url)
+}
+Company "1" -- "0..*" JobPosting : offers >
+
+class BusinessCenter {
+  +UUID id
+  +String name
+  +Location location
+  +String info
+}
+
+class Location {
+  +double lat
+  +double lng
+  +String address
+}
+
+class Category {
+  +UUID id
+  +String name
+  +String module  <<tourism/student/job/business>>
+}
+
+class Favourite {
+  +UUID id
+  +UUID targetId
+  +String targetType <<Place/JobPosting/Institution/BusinessCenter>>
+  +DateTime savedAt
+}
+
+User "1" -- "0..*" Favourite : saves >
+Category "1" -- "0..*" Place : categorizes >
+Category "1" -- "0..*" Institution : categorizes >
+Category "1" -- "0..*" BusinessCenter : categorizes >
+
+@enduml
