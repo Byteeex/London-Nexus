@@ -11,6 +11,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createDefaultTransitHub } from './services/transit/index.js';
+import {
+  buildExplorerProfile,
+  createRecommendationEngine,
+  getSampleExperiences,
+} from './services/tourism/index.js';
 
 dotenv.config();
 
@@ -688,6 +693,35 @@ app.get('/api/tourism/progress', authMiddleware, async (req, res) => {
     res.json(progress);
   } catch (e) {
     res.status(500).json({ error: 'Failed to load tourism progress' });
+  }
+});
+
+app.get('/api/tourism/recommendations', authMiddleware, async (req, res) => {
+  try {
+    const requester = { id: req.user.sub, role: req.user.role };
+    const progress = await fetchTourProgress({
+      requester,
+      scope: 'mine',
+      limit: Math.min(Number(req.query.limit) || 80, 200),
+    });
+    const visits = progress.visits || [];
+    const { profile, segmentKey, affinity } = buildExplorerProfile({
+      user: req.user,
+      visits,
+    });
+    const engine = createRecommendationEngine({
+      profile,
+      experiences: getSampleExperiences(),
+    });
+    const response = engine.buildResponse(Number(req.query.count) || 6);
+    response.stats = {
+      visitsAnalysed: visits.length,
+      segmentKey,
+      affinity,
+    };
+    res.json(response);
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to build recommendations' });
   }
 });
 

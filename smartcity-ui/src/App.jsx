@@ -856,6 +856,10 @@ function Tourism({ user, progress, loading: progressLoading, onRefresh }) {
   const [visitError, setVisitError] = React.useState('')
   const [visitSuccess, setVisitSuccess] = React.useState('')
   const [isSubmittingVisit, setIsSubmittingVisit] = React.useState(false)
+  const [recommendations, setRecommendations] = React.useState([])
+  const [recommendationsProfile, setRecommendationsProfile] = React.useState(null)
+  const [recommendationsLoading, setRecommendationsLoading] = React.useState(false)
+  const [recommendationsError, setRecommendationsError] = React.useState('')
   const visitFormRef = React.useRef(null)
   const isAuthenticated = Boolean(user?.id)
 
@@ -871,6 +875,12 @@ function Tourism({ user, progress, loading: progressLoading, onRefresh }) {
   const level = React.useMemo(() => Math.max(1, Math.floor(totalPoints / 360) + 1), [totalPoints])
   const RankIcon = currentRank.icon || UNRANKED_RANK.icon
   const rankAccent = currentRank.accent || UNRANKED_RANK.accent
+
+  React.useEffect(() => {
+    if (isAuthenticated) {
+      loadRecommendations()
+    }
+  }, [isAuthenticated, loadRecommendations, lifetimeVisits])
 
   const toPreviewDataUrl = React.useCallback(
     (file) =>
@@ -931,6 +941,28 @@ function Tourism({ user, progress, loading: progressLoading, onRefresh }) {
     [],
   )
 
+  const loadRecommendations = React.useCallback(async () => {
+    if (!isAuthenticated) {
+      setRecommendations([])
+      setRecommendationsProfile(null)
+      setRecommendationsError('')
+      return
+    }
+    setRecommendationsLoading(true)
+    setRecommendationsError('')
+    try {
+      const data = await authFetchJSON('/api/tourism/recommendations')
+      setRecommendations(Array.isArray(data?.recommendations) ? data.recommendations : [])
+      setRecommendationsProfile(data?.profile || null)
+    } catch (err) {
+      setRecommendations([])
+      setRecommendationsProfile(null)
+      setRecommendationsError(err.message || 'Unable to load personalised picks right now.')
+    } finally {
+      setRecommendationsLoading(false)
+    }
+  }, [isAuthenticated])
+
   const handleSubmitVisit = React.useCallback(
     async (event) => {
       event.preventDefault()
@@ -978,13 +1010,14 @@ function Tourism({ user, progress, loading: progressLoading, onRefresh }) {
         setPhotoSlots([null, null])
         setVisitSuccess('Visit submitted for review! Points unlock once an admin approves it.')
         await Promise.resolve(onRefresh?.())
+        await loadRecommendations()
       } catch (err) {
         setVisitError(err.message || 'Unable to log your visit right now.')
       } finally {
         setIsSubmittingVisit(false)
       }
     },
-    [isAuthenticated, visitPlace, visitNotes, photoSlots, onRefresh],
+    [isAuthenticated, visitPlace, visitNotes, photoSlots, onRefresh, loadRecommendations],
   )
 
   const insights = React.useMemo(
@@ -1423,6 +1456,129 @@ function Tourism({ user, progress, loading: progressLoading, onRefresh }) {
           </Paper>
         </Grid>
       </Grid>
+
+      {isAuthenticated && (
+        <Paper
+          sx={{
+            mt: 3,
+            p: { xs: 3, md: 3.4 },
+            borderRadius: 4,
+            display: 'grid',
+            gap: 1.6,
+            border: (theme) => `1px solid ${alpha(theme.palette.secondary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+            background: (theme) =>
+              theme.palette.mode === 'light'
+                ? `linear-gradient(148deg, ${alpha(theme.palette.secondary.light, 0.22)}, rgba(248,250,252,0.95))`
+                : `linear-gradient(148deg, ${alpha('#0f172a', 0.82)}, rgba(11,18,32,0.88))`,
+            boxShadow: (theme) => `0 32px 60px ${alpha(theme.palette.secondary.main, theme.palette.mode === 'light' ? 0.22 : 0.35)}`,
+            position: 'relative',
+            overflow: 'hidden',
+          }}
+        >
+          {recommendationsLoading && (
+            <LinearProgress
+              variant='indeterminate'
+              sx={{ position: 'absolute', top: 0, left: 0, right: 0, borderRadius: 0, opacity: 0.55 }}
+            />
+          )}
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.2} alignItems={{ xs: 'flex-start', md: 'center' }}>
+            <Box>
+              <Typography variant='h6' fontWeight={700}>
+                {recommendationsProfile?.title || 'Personalised picks'}
+              </Typography>
+              <Typography variant='body2' color='text.secondary' sx={{ mt: 0.5 }}>
+                {recommendationsProfile?.summary ||
+                  'Unlock tailored experiences by exploring the city—your profile adapts with every approved visit.'}
+              </Typography>
+            </Box>
+            <Box sx={{ flex: 1 }} />
+            <Button
+              variant='outlined'
+              onClick={() => loadRecommendations()}
+              disabled={recommendationsLoading}
+              sx={{ textTransform: 'none', borderRadius: 999 }}
+            >
+              Refresh picks
+            </Button>
+          </Stack>
+          {recommendationsError && <Alert severity='error'>{recommendationsError}</Alert>}
+          {!recommendationsError && recommendationsProfile?.preferredTags && recommendationsProfile.preferredTags.length > 0 && (
+            <Stack direction='row' spacing={1} flexWrap='wrap' useFlexGap>
+              {recommendationsProfile.preferredTags.map((tag) => (
+                <Chip key={tag} label={`Focus: ${tag}`} size='small' variant='outlined' sx={{ borderRadius: 999 }} />
+              ))}
+            </Stack>
+          )}
+          <Stack spacing={1.4}>
+            {recommendations.length === 0 && !recommendationsLoading ? (
+              <Typography variant='body2' color='text.secondary'>
+                Visit a few locations and submit photo proof to unlock tailored recommendations.
+              </Typography>
+            ) : (
+              recommendations.map((rec) => (
+                <Paper
+                  key={rec.id}
+                  variant='outlined'
+                  sx={{
+                    p: { xs: 2.2, md: 2.4 },
+                    borderRadius: 3,
+                    display: 'grid',
+                    gap: 0.8,
+                    border: (theme) => `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+                    backgroundColor: (theme) =>
+                      alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.9 : 0.15),
+                  }}
+                >
+                  <Stack direction='row' spacing={1} alignItems='center'>
+                    <Chip label={`Rank ${rec.rank}`} size='small' color='primary' sx={{ borderRadius: 999 }} />
+                    <Typography variant='subtitle1' fontWeight={700}>
+                      {rec.name}
+                    </Typography>
+                    <Box sx={{ flex: 1 }} />
+                    {rec.area && (
+                      <Chip label={rec.area} size='small' variant='outlined' sx={{ borderRadius: 999 }} />
+                    )}
+                  </Stack>
+                  <Typography variant='body2' color='text.secondary'>
+                    {rec.description}
+                  </Typography>
+                  <Typography variant='caption' color='text.secondary'>
+                    {rec.explanation}
+                  </Typography>
+                  <Stack direction='row' spacing={1}>
+                    {rec.tags &&
+                      rec.tags.map((tag) => (
+                        <Chip key={`${rec.id}-${tag}`} label={tag} size='small' variant='outlined' sx={{ borderRadius: 999 }} />
+                      ))}
+                  </Stack>
+                  <Stack direction='row' spacing={1}>
+                    {rec.link && (
+                      <Button
+                        size='small'
+                        variant='contained'
+                        href={rec.link}
+                        target='_blank'
+                        rel='noreferrer'
+                        sx={{ textTransform: 'none', borderRadius: 999 }}
+                      >
+                        View details
+                      </Button>
+                    )}
+                    <Button
+                      size='small'
+                      variant='text'
+                      onClick={() => handlePrefillVisit(rec.name)}
+                      sx={{ textTransform: 'none', borderRadius: 999 }}
+                    >
+                      Log this visit
+                    </Button>
+                  </Stack>
+                </Paper>
+              ))
+            )}
+          </Stack>
+        </Paper>
+      )}
 
       <SearchBar
         heading='Discover experiences'
