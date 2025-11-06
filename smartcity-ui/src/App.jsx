@@ -17,6 +17,7 @@ import {
   Grid,
   InputAdornment,
   LinearProgress,
+  MenuItem,
   Paper,
   Skeleton,
   Stack,
@@ -41,12 +42,19 @@ import TrendingUpIcon from '@mui/icons-material/TrendingUp'
 import BusinessCenterIcon from '@mui/icons-material/BusinessCenter'
 import NewspaperIcon from '@mui/icons-material/Newspaper'
 import AutorenewIcon from '@mui/icons-material/Autorenew'
-import TuneIcon from '@mui/icons-material/Tune'
 import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedIn'
-import CloudDoneIcon from '@mui/icons-material/CloudDone'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import ScheduleIcon from '@mui/icons-material/Schedule'
 import LinkIcon from '@mui/icons-material/Link'
+import ShieldIcon from '@mui/icons-material/Shield'
+import MilitaryTechIcon from '@mui/icons-material/MilitaryTech'
+import StarOutlineIcon from '@mui/icons-material/StarOutline'
+import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
+import WorkspacePremiumIcon from '@mui/icons-material/WorkspacePremium'
+import DiamondIcon from '@mui/icons-material/Diamond'
+import ForestIcon from '@mui/icons-material/Forest'
+import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment'
+import ExploreOffIcon from '@mui/icons-material/ExploreOff'
 import Layout from './components/Layout'
 import ResultCard from './components/ResultCard'
 import { getTheme } from './theme'
@@ -74,9 +82,109 @@ const useLocal = (key, fallback = null) => {
   return [value, setValue]
 }
 
+const TOUR_POINTS_PER_APPROVAL = 120
+
+const UNRANKED_RANK = {
+  title: 'Unranked',
+  minPoints: 0,
+  icon: ExploreOffIcon,
+  accent: '#94a3b8',
+}
+
+const TOUR_RANKS = [
+  { minPoints: 120, title: 'Iron', icon: ShieldIcon, accent: '#a8a29e' },
+  { minPoints: 360, title: 'Bronze', icon: MilitaryTechIcon, accent: '#b36b3d' },
+  { minPoints: 720, title: 'Silver', icon: StarOutlineIcon, accent: '#cbd5f5' },
+  { minPoints: 1080, title: 'Gold', icon: EmojiEventsIcon, accent: '#fbbf24' },
+  { minPoints: 1560, title: 'Platinium', icon: WorkspacePremiumIcon, accent: '#a5f3fc' },
+  { minPoints: 2040, title: 'Diamond', icon: DiamondIcon, accent: '#67e8f9' },
+  { minPoints: 2640, title: 'Emerald', icon: ForestIcon, accent: '#34d399' },
+  { minPoints: 3360, title: 'Immortal', icon: LocalFireDepartmentIcon, accent: '#f87171' },
+]
+
+const EMPTY_TOUR_TOTALS = {
+  totalPoints: 0,
+  approved: 0,
+  pending: 0,
+  rejected: 0,
+  submissions: 0,
+}
+
+const INITIAL_TOUR_PROGRESS = {
+  visits: [],
+  achievements: [],
+  totals: EMPTY_TOUR_TOTALS,
+}
+
+const ensureTourProgress = (value) => {
+  if (!value || typeof value !== 'object') return INITIAL_TOUR_PROGRESS
+  const visits = Array.isArray(value.visits) ? value.visits : []
+  const achievements = Array.isArray(value.achievements) ? value.achievements : []
+  const totals =
+    value && typeof value.totals === 'object'
+      ? { ...EMPTY_TOUR_TOTALS, ...value.totals }
+      : { ...EMPTY_TOUR_TOTALS }
+  return { ...INITIAL_TOUR_PROGRESS, ...value, visits, achievements, totals }
+}
+
+const summarizeTourProgress = (value) => {
+  const safe = ensureTourProgress(value)
+  const visits = safe.visits
+  const approvedVisits = visits.filter((visit) => visit.status === 'approved')
+  const pendingVisits = visits.filter((visit) => visit.status === 'pending')
+  const rejectedVisits = visits.filter((visit) => visit.status === 'rejected')
+  const totalPoints =
+    typeof safe.totals?.totalPoints === 'number'
+      ? safe.totals.totalPoints
+      : approvedVisits.reduce(
+          (sum, visit) => sum + (typeof visit.points === 'number' ? visit.points : TOUR_POINTS_PER_APPROVAL),
+          0,
+        )
+  return { safe, visits, approvedVisits, pendingVisits, rejectedVisits, totalPoints }
+}
+
+const deriveRankState = (totalPoints) => {
+  const orderedRanks = [...TOUR_RANKS].sort((a, b) => a.minPoints - b.minPoints)
+  let currentRank = UNRANKED_RANK
+  let nextRank = null
+  for (const rank of orderedRanks) {
+    if (totalPoints >= rank.minPoints) {
+      currentRank = rank
+    } else {
+      nextRank = rank
+      break
+    }
+  }
+  if (!nextRank) {
+    return {
+      currentRank,
+      nextRank: null,
+      nextRankProgress: 100,
+      pointsToNextRank: 0,
+    }
+  }
+  const currentMin = currentRank === UNRANKED_RANK ? 0 : currentRank.minPoints
+  const bracketSpan = nextRank.minPoints - currentMin || TOUR_POINTS_PER_APPROVAL
+  const progressWithinTier = Math.min(
+    100,
+    Math.round(((totalPoints - currentMin) / bracketSpan) * 100),
+  )
+  const remaining = Math.max(0, nextRank.minPoints - totalPoints)
+  return {
+    currentRank,
+    nextRank,
+    nextRankProgress: progressWithinTier,
+    pointsToNextRank: remaining,
+  }
+}
+
 export default function App() {
   const [mode, setMode] = useLocal('smartcity:mode', 'light')
   const [user, setUser] = useLocal('smartcity:user', null)
+  const [tourProgressMine, setTourProgressMine] = React.useState(INITIAL_TOUR_PROGRESS)
+  const [tourProgressPending, setTourProgressPending] = React.useState(INITIAL_TOUR_PROGRESS)
+  const [tourMineLoading, setTourMineLoading] = React.useState(false)
+  const [tourPendingLoading, setTourPendingLoading] = React.useState(false)
   const [avatarOpen, setAvatarOpen] = React.useState(false)
   const theme = React.useMemo(() => getTheme(mode), [mode])
   const navigate = useNavigate()
@@ -85,6 +193,8 @@ export default function App() {
     localStorage.removeItem('smartcity:token')
     localStorage.removeItem('smartcity:user')
     setUser(null)
+    setTourProgressMine(INITIAL_TOUR_PROGRESS)
+    setTourProgressPending(INITIAL_TOUR_PROGRESS)
     setAvatarOpen(false)
     navigate('/login', { replace: true })
   }, [navigate, setUser])
@@ -114,6 +224,52 @@ export default function App() {
     }
   }, [setUser])
 
+  const refreshTourMine = React.useCallback(async () => {
+    if (!user?.id) {
+      setTourProgressMine(INITIAL_TOUR_PROGRESS)
+      return
+    }
+    setTourMineLoading(true)
+    try {
+      const data = await authFetchJSON('/api/tourism/progress?scope=mine')
+      setTourProgressMine(ensureTourProgress(data))
+    } catch (err) {
+      setTourProgressMine(INITIAL_TOUR_PROGRESS)
+    } finally {
+      setTourMineLoading(false)
+    }
+  }, [user])
+
+  const refreshTourPending = React.useCallback(async () => {
+    if (!user?.id || user.role !== 'admin') {
+      setTourProgressPending(INITIAL_TOUR_PROGRESS)
+      return
+    }
+    setTourPendingLoading(true)
+    try {
+      const data = await authFetchJSON('/api/tourism/progress?scope=pending')
+      setTourProgressPending(ensureTourProgress(data))
+    } catch (err) {
+      setTourProgressPending(INITIAL_TOUR_PROGRESS)
+    } finally {
+      setTourPendingLoading(false)
+    }
+  }, [user])
+
+  React.useEffect(() => {
+    if (user?.id) {
+      refreshTourMine()
+      if (user.role === 'admin') {
+        refreshTourPending()
+      } else {
+        setTourProgressPending(INITIAL_TOUR_PROGRESS)
+      }
+    } else {
+      setTourProgressMine(INITIAL_TOUR_PROGRESS)
+      setTourProgressPending(INITIAL_TOUR_PROGRESS)
+    }
+  }, [user, refreshTourMine, refreshTourPending])
+
   return (
     <ThemeProvider theme={theme}>
       <Layout
@@ -125,8 +281,18 @@ export default function App() {
         onLogout={handleLogout}
       >
         <Routes>
-          <Route path='/' element={<Home />} />
-          <Route path='/tourism' element={<Tourism />} />
+          <Route path='/' element={<Home tourProgress={tourProgressMine} loading={tourMineLoading} />} />
+          <Route
+            path='/tourism'
+            element={
+              <Tourism
+                user={user}
+                progress={tourProgressMine}
+                loading={tourMineLoading}
+                onRefresh={refreshTourMine}
+              />
+            }
+          />
           <Route path='/student' element={<Student />} />
           <Route path='/jobs' element={<Jobs />} />
           <Route path='/business' element={<Business />} />
@@ -135,7 +301,12 @@ export default function App() {
             path='/admin'
             element={
               user?.role === 'admin' ? (
-                <Admin />
+                <Admin
+                  pendingProgress={tourProgressPending}
+                  pendingLoading={tourPendingLoading}
+                  onRefreshPending={refreshTourPending}
+                  onRefreshMine={refreshTourMine}
+                />
               ) : user ? (
                 <Navigate to='/' replace />
               ) : (
@@ -156,8 +327,17 @@ export default function App() {
 const imageHero = '/images/london1.jpg'
 const imageNight = '/images/london3.jpg'
 
-function Home() {
+function Home({ tourProgress }) {
   const theme = useTheme()
+  const tourSummary = React.useMemo(() => summarizeTourProgress(tourProgress), [tourProgress])
+  const { totalPoints } = tourSummary
+  const { currentRank, nextRank, pointsToNextRank } = React.useMemo(
+    () => deriveRankState(totalPoints),
+    [totalPoints],
+  )
+  const RankIcon = currentRank.icon || UNRANKED_RANK.icon
+  const rankAccent = currentRank.accent || UNRANKED_RANK.accent
+  const nextRankMessage = nextRank ? `${pointsToNextRank} pts to ${nextRank.title}` : 'Top rank unlocked'
 
   const stats = [
     { label: 'Live borough signals', value: '120+' },
@@ -170,220 +350,642 @@ function Home() {
       title: 'Tourism pulse',
       description: 'Surface culture, hospitality, and experience signals with postcode-level clarity.',
       to: '/tourism',
+      icon: <AutoAwesomeIcon fontSize='small' />,
     },
     {
       title: 'Talent pipeline',
       description: 'Blend university reach and graduate outcomes to forecast your hiring supply.',
       to: '/student',
+      icon: <SchoolOutlinedIcon fontSize='small' />,
     },
     {
       title: 'Business outlook',
-      description: 'Track sentiment, relocations, and breaking headlines that shift London\'s economy.',
+      description: "Track sentiment, relocations, and breaking headlines that shift London's economy.",
       to: '/business',
+      icon: <TrendingUpIcon fontSize='small' />,
     },
     {
       title: 'Job radar',
       description: 'Merge remote-friendly and on-site listings to spot opportunity gaps before they open.',
       to: '/jobs',
+      icon: <BusinessCenterIcon fontSize='small' />,
     },
     {
       title: 'Mobility map',
       description: 'Combine transit options with nearby hospitality and commerce layers on a live map.',
       to: '/transport',
+      icon: <MergeIcon fontSize='small' />,
     },
   ]
 
   const takeaways = [
-    'Designed mobile-first: glide from phone to boardroom displays without losing fidelity.',
-    'Powered by live tourism, jobs, business, and student datasets orchestrated in the backend.',
-    'Role-aware access keeps the admin console secure while analysts explore the canvas.',
+    {
+      title: 'Adaptive command surfaces',
+      description: 'The interface flows from pocket devices to 4K war rooms without losing hierarchy or clarity.',
+    },
+    {
+      title: 'Live datasets woven together',
+      description: 'Tourism, jobs, business, and student feeds are orchestrated in the background for instant context.',
+    },
+    {
+      title: 'Role-aware access guardrails',
+      description: 'Analysts explore safely while admin tooling, uploads, and avatar settings stay behind secure flows.',
+    },
   ]
 
   return (
-    <Stack spacing={{ xs: 6, md: 8 }}>
+    <Stack spacing={{ xs: 7, md: 10 }}>
+      <Box
+        sx={{
+          position: 'relative',
+          overflow: 'hidden',
+          borderRadius: { xs: 4, md: 6 },
+          px: { xs: 3.2, sm: 4.2, md: 6 },
+          py: { xs: 5.5, md: 8.5 },
+          display: 'grid',
+          gap: { xs: 5, md: 7 },
+          color: theme.palette.mode === 'light' ? '#0b1220' : '#f8fafc',
+          background: theme.palette.mode === 'light'
+            ? `linear-gradient(120deg, ${alpha(theme.palette.primary.light, 0.32)} 0%, ${alpha('#eef2ff', 0.88)} 48%, #ffffff 100%)`
+            : `linear-gradient(115deg, ${alpha('#111b2f', 0.78)} 0%, ${alpha('#020817', 0.92)} 58%)`,
+          boxShadow:
+            theme.palette.mode === 'light'
+              ? `0 55px 90px ${alpha(theme.palette.primary.main, 0.22)}`
+              : `0 55px 90px ${alpha(theme.palette.primary.dark, 0.28)}`,
+          '&::before': {
+            content: '""',
+            position: 'absolute',
+            top: -160,
+            right: -120,
+            width: 420,
+            height: 420,
+            background: `radial-gradient(circle, ${alpha(theme.palette.secondary.main, 0.35)} 0%, transparent 65%)`,
+          },
+          '&::after': {
+            content: '""',
+            position: 'absolute',
+            inset: 0,
+            background: theme.palette.mode === 'light'
+              ? `linear-gradient(180deg, transparent 0%, ${alpha('#ffffff', 0.2)} 65%, transparent 100%)`
+              : `linear-gradient(220deg, transparent 0%, ${alpha('#0f172a', 0.45)} 60%, transparent 100%)`,
+          },
+        }}
+      >
+        <Grid container spacing={{ xs: 5, md: 6 }} alignItems='center'>
+          <Grid item xs={12} md={6}>
+            <Stack spacing={{ xs: 3, md: 4 }} sx={{ position: 'relative', zIndex: 1 }}>
+              <Chip
+                label='Command Fabric v2'
+                sx={{
+                  width: 'fit-content',
+                  px: 2.4,
+                  py: 0.5,
+                  fontWeight: 600,
+                  letterSpacing: 0.5,
+                  borderRadius: 20,
+                  bgcolor: alpha(theme.palette.secondary.main, theme.palette.mode === 'light' ? 0.15 : 0.28),
+                  color: theme.palette.mode === 'light' ? theme.palette.secondary.dark : theme.palette.secondary.light,
+                  boxShadow: `0 12px 25px ${alpha(theme.palette.secondary.main, 0.28)}`,
+                }}
+              />
+              <Stack spacing={2}>
+                <Typography variant='h2' fontWeight={800} sx={{ lineHeight: 1.05 }}>
+                  Command London like a living story board.
+                </Typography>
+                <Typography variant='body1' sx={{ maxWidth: 520, color: alpha(theme.palette.text.primary, 0.8) }}>
+                  London Nexus braids real-time feeds into a cinematic overview. Sweep between boroughs, datasets, and
+                  teams in seconds - no dashboards, just narrative flow.
+                </Typography>
+              </Stack>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }}>
+                <Button
+                  component={RouterLink}
+                  to='/business'
+                  variant='contained'
+                  endIcon={<ArrowForwardIcon />}
+                  sx={{
+                    minWidth: 210,
+                    borderRadius: 999,
+                    px: 3,
+                    py: 1.4,
+                    textTransform: 'none',
+                    fontSize: 16,
+                  }}
+                >
+                  Enter command hub
+                </Button>
+                <Button
+                  component={RouterLink}
+                  to='/transport'
+                  variant='outlined'
+                  color='inherit'
+                  sx={{
+                    borderRadius: 999,
+                    px: 3,
+                    py: 1.4,
+                    textTransform: 'none',
+                    fontSize: 16,
+                    borderColor: alpha(theme.palette.text.primary, 0.35),
+                  }}
+                >
+                  Preview mobility map
+                </Button>
+              </Stack>
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={{ xs: 1.6, sm: 2.2 }}
+                useFlexGap
+                flexWrap='wrap'
+              >
+                <Box
+                  sx={{
+                    px: { xs: 2.6, md: 3 },
+                    py: { xs: 1.8, md: 2 },
+                    borderRadius: 3,
+                    minWidth: { xs: '100%', sm: 220 },
+                    display: 'grid',
+                    gap: 1,
+                    background: (theme) =>
+                      theme.palette.mode === 'light'
+                        ? `linear-gradient(135deg, ${alpha(rankAccent, 0.35)}, rgba(255,255,255,0.95))`
+                        : `linear-gradient(135deg, ${alpha(rankAccent, 0.45)}, rgba(15,23,42,0.75))`,
+                    border: (theme) => `1px solid ${alpha(rankAccent, theme.palette.mode === 'light' ? 0.55 : 0.7)}`,
+                    boxShadow: (theme) => `0 18px 42px ${alpha(rankAccent, theme.palette.mode === 'light' ? 0.28 : 0.35)}`,
+                  }}
+                >
+                  <Typography variant='overline' sx={{ letterSpacing: 0.6, opacity: 0.75 }}>
+                    Explorer rank
+                  </Typography>
+                  <Stack direction='row' spacing={1.4} alignItems='center'>
+                    <Avatar
+                      variant='rounded'
+                      sx={{
+                        width: 48,
+                        height: 48,
+                        borderRadius: 14,
+                        backgroundColor: (theme) => alpha(rankAccent, theme.palette.mode === 'light' ? 0.35 : 0.55),
+                        color: (theme) =>
+                          theme.palette.mode === 'light' ? theme.palette.common.black : theme.palette.common.white,
+                        border: (theme) => `1px solid ${alpha(rankAccent, theme.palette.mode === 'light' ? 0.6 : 0.75)}`,
+                      }}
+                    >
+                      <RankIcon fontSize='medium' />
+                    </Avatar>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant='subtitle1' fontWeight={700}>
+                        {currentRank.title}
+                      </Typography>
+                      <Typography variant='caption' color='text.secondary' sx={{ display: 'block' }}>
+                        {nextRankMessage}
+                      </Typography>
+                    </Box>
+                    <Box sx={{ ml: 'auto', textAlign: 'right' }}>
+                      <Typography variant='h6' fontWeight={800}>
+                        {totalPoints} pts
+                      </Typography>
+                      <Typography variant='caption' color='text.secondary'>
+                        Lifetime
+                      </Typography>
+                    </Box>
+                  </Stack>
+                </Box>
+                {stats.map((stat) => (
+                  <Box
+                    key={stat.label}
+                    sx={{
+                      px: { xs: 2.4, md: 3 },
+                      py: { xs: 1.6, md: 1.8 },
+                      borderRadius: 3,
+                      background: alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.12 : 0.22),
+                      border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.28 : 0.38)}`,
+                      backdropFilter: 'blur(14px)',
+                      minWidth: { xs: '100%', sm: 168 },
+                    }}
+                  >
+                    <Typography variant='h4' fontWeight={800}>
+                      {stat.value}
+                    </Typography>
+                    <Typography
+                      variant='caption'
+                      sx={{
+                        letterSpacing: 0.6,
+                        textTransform: 'uppercase',
+                        color: alpha(theme.palette.text.primary, 0.62),
+                      }}
+                    >
+                      {stat.label}
+                    </Typography>
+                  </Box>
+                ))}
+              </Stack>
+            </Stack>
+          </Grid>
+          <Grid item xs={12} md={6}>
+            <Box sx={{ position: 'relative', minHeight: { xs: 300, md: 380 } }}>
+              <Box
+                sx={{
+                  position: 'absolute',
+                  inset: { xs: 18, md: 28 },
+                  borderRadius: 5,
+                  backgroundImage: `linear-gradient(160deg, ${alpha('#0f172a', 0.25)}, ${alpha('#020617', 0.65)}), url(${imageHero})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  filter: 'saturate(1.15)',
+                  boxShadow: `0 42px 90px ${alpha(theme.palette.primary.main, 0.38)}`,
+                  transform: 'rotate(-3deg)',
+                }}
+              />
+              <Box
+                sx={{
+                  position: 'absolute',
+                  inset: { xs: 34, md: 48 },
+                  borderRadius: 5,
+                  border: `1px solid ${alpha(theme.palette.common.white, theme.palette.mode === 'light' ? 0.6 : 0.28)}`,
+                  opacity: 0.35,
+                }}
+              />
+              <Paper
+                sx={{
+                  position: 'absolute',
+                  bottom: { xs: 18, md: 32 },
+                  right: { xs: 18, md: 36 },
+                  px: { xs: 2.6, md: 3 },
+                  py: { xs: 2.2, md: 2.6 },
+                  borderRadius: 3,
+                  background: alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.92 : 0.32),
+                  backdropFilter: 'blur(18px)',
+                  border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.4)}`,
+                  boxShadow: `0 25px 60px ${alpha(theme.palette.primary.main, 0.25)}`,
+                  maxWidth: 280,
+                }}
+              >
+                <Stack spacing={1.4}>
+                  <Typography variant='subtitle2' fontWeight={700}>
+                    Live feed preview
+                  </Typography>
+                  <Typography variant='caption' color='text.secondary'>
+                    The next refresh stitches new tourism, mobility, and jobs data into the map layers.
+                  </Typography>
+                  <Stack spacing={0.8}>
+                    {modules.slice(0, 3).map((module) => (
+                      <Chip
+                        key={module.title}
+                        icon={module.icon}
+                        label={module.title}
+                        size='small'
+                        sx={{
+                          fontWeight: 600,
+                          borderRadius: 20,
+                          bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.14 : 0.28),
+                          color: theme.palette.mode === 'light' ? theme.palette.primary.dark : theme.palette.primary.contrastText,
+                        }}
+                      />
+                    ))}
+                  </Stack>
+                  <Typography variant='caption' color='text.secondary'>
+                    Sync cadence: 08:00 & 20:00 GMT
+                  </Typography>
+                </Stack>
+              </Paper>
+            </Box>
+          </Grid>
+        </Grid>
+      </Box>
+
+      <Stack spacing={{ xs: 3, md: 4.5 }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 1.5, md: 2.5 }} alignItems={{ md: 'center' }}>
+          <Box>
+            <Typography variant='h4' fontWeight={800}>
+              Choose a surface to dive deeper
+            </Typography>
+            <Typography variant='body2' color='text.secondary' sx={{ mt: 0.6, maxWidth: 520 }}>
+              Each module is tuned for briefing workflows - jump in and the dataset is already filtered, styled, and
+              ready for storytelling.
+            </Typography>
+          </Box>
+        </Stack>
+        <Grid container spacing={2.4}>
+          {modules.map((module, index) => (
+            <Grid item xs={12} sm={6} md={4} key={module.title}>
+              <motion.div whileHover={{ y: -6 }} transition={{ type: 'spring', stiffness: 260, damping: 20 }}>
+                <Paper
+                  component={RouterLink}
+                  to={module.to}
+                  sx={{
+                    p: { xs: 3, md: 3.5 },
+                    height: '100%',
+                    display: 'grid',
+                    gap: 2.2,
+                    textDecoration: 'none',
+                    borderRadius: 4,
+                    background: alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.08 : 0.18),
+                    border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.35)}`,
+                    transition: 'border-color .3s ease, box-shadow .3s ease',
+                    boxShadow: `0 22px 45px ${alpha(theme.palette.primary.main, 0.18)}`,
+                    '&:hover': {
+                      borderColor: alpha(theme.palette.secondary.main, 0.55),
+                      boxShadow: `0 40px 70px ${alpha(theme.palette.secondary.main, 0.28)}`,
+                    },
+                  }}
+                >
+                  <Stack direction='row' alignItems='center' spacing={1.5}>
+                    <Chip
+                      label={`0${index + 1}`}
+                      size='small'
+                      sx={{
+                        borderRadius: 999,
+                        fontWeight: 700,
+                        backgroundColor: alpha(theme.palette.secondary.main, theme.palette.mode === 'light' ? 0.16 : 0.32),
+                        color: theme.palette.mode === 'light' ? theme.palette.secondary.dark : theme.palette.secondary.light,
+                      }}
+                    />
+                    <Typography variant='overline' sx={{ letterSpacing: 1.2, color: 'text.secondary' }}>
+                      {module.to.replace('/', '') || 'home'}
+                    </Typography>
+                  </Stack>
+                  <Stack spacing={1.2}>
+                    <Typography variant='h6' fontWeight={700} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      {module.icon}
+                      {module.title}
+                    </Typography>
+                    <Typography variant='body2' color='text.secondary'>
+                      {module.description}
+                    </Typography>
+                  </Stack>
+                  <Button
+                    component='span'
+                    size='small'
+                    endIcon={<ArrowForwardIcon fontSize='small' />}
+                    sx={{ justifySelf: 'flex-start', textTransform: 'none', fontWeight: 600, pointerEvents: 'none' }}
+                  >
+                    Launch module
+                  </Button>
+                </Paper>
+              </motion.div>
+            </Grid>
+          ))}
+        </Grid>
+      </Stack>
+
       <Paper
         sx={{
           position: 'relative',
           overflow: 'hidden',
-          borderRadius: { xs: 3, md: 4 },
-          p: { xs: 4, md: 6 },
-          display: 'grid',
-          gap: { xs: 4, md: 6 },
+          borderRadius: { xs: 4, md: 5 },
+          px: { xs: 3.2, md: 4.5 },
+          py: { xs: 4, md: 5 },
           background: theme.palette.mode === 'light'
-            ? `radial-gradient(circle at top left, ${alpha(theme.palette.primary.main, 0.28)} 0%, transparent 55%), linear-gradient(140deg, ${alpha(
-                theme.palette.primary.main,
-                0.92,
-              )} 0%, ${alpha('#0f172a', 0.9)} 55%)`
-            : `linear-gradient(155deg, ${alpha('#0f172a', 0.65)} 0%, ${alpha('#020617', 0.92)} 65%)`,
-          color: '#f8fafc',
+            ? alpha(theme.palette.secondary.main, 0.14)
+            : alpha(theme.palette.secondary.main, 0.28),
+          border: `1px solid ${alpha(theme.palette.secondary.main, theme.palette.mode === 'light' ? 0.18 : 0.35)}`,
+          '&::after': {
+            content: '""',
+            position: 'absolute',
+            inset: 0,
+            background: `radial-gradient(circle at 12% 18%, ${alpha('#ffffff', 0.45)} 0%, transparent 46%)`,
+            pointerEvents: 'none',
+          },
         }}
       >
-        <Stack direction={{ xs: 'column', lg: 'row' }} spacing={{ xs: 4, lg: 6 }} alignItems={{ lg: 'center' }}>
-          <Stack spacing={3} sx={{ maxWidth: { lg: 560 }, zIndex: 1 }}>
-            <Chip
-              label='London Nexus'
-              sx={{
-                width: 'fit-content',
-                bgcolor: alpha(theme.palette.secondary.main, 0.2),
-                color: '#f8fafc',
-                px: 2,
-              }}
-            />
-            <Typography variant='h2' fontWeight={800} sx={{ lineHeight: 1.1 }}>
-              A calmer way to read London\'s pulse.
+        <Stack spacing={{ xs: 3, md: 4 }}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2.5} justifyContent='space-between'>
+            <Typography variant='h5' fontWeight={800} sx={{ maxWidth: 460 }}>
+              Built for rapid briefings, stakeholder walk-throughs, and live command sessions.
             </Typography>
-            <Typography sx={{ color: alpha('#e2e8f0', 0.88), maxWidth: 520 }}>
-              London Nexus wraps the city\'s tourism, jobs, talent, and business data into a single responsive surface.
-              It feels at home on mobile and sings on the big screen.
+            <Typography variant='body2' color='text.secondary' sx={{ maxWidth: 420 }}>
+              Send the link, open on widescreen, or keep it in your pocket - London Nexus orchestrates the format so you
+              can focus on the narrative.
             </Typography>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }}>
-              <Button
-                component={RouterLink}
-                to='/business'
-                variant='contained'
-                endIcon={<ArrowForwardIcon />}
-                sx={{ minWidth: 200 }}
-              >
-                Launch experience
-              </Button>
-              <Button component={RouterLink} to='/tourism' variant='outlined' color='inherit'>
-                View tourism feed
-              </Button>
-            </Stack>
           </Stack>
-          <Box
-            sx={{
-              flex: 1,
-              minHeight: { xs: 220, md: 280 },
-              borderRadius: 4,
-              backgroundImage: `linear-gradient(180deg, rgba(15,23,42,0.2), rgba(15,23,42,0.65)), url(${imageHero})`,
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-              boxShadow: `0 30px 60px ${alpha('#020617', 0.6)}`,
-            }}
-          />
-        </Stack>
-        <Grid container spacing={2} sx={{ zIndex: 1 }}>
-          {stats.map((stat) => (
-            <Grid item xs={12} sm={4} key={stat.label}>
-              <Box
-                sx={{
-                  px: 2,
-                  py: 2.2,
-                  borderRadius: 3,
-                  backgroundColor: alpha('#0f172a', 0.4),
-                  border: `1px solid ${alpha('#38bdf8', 0.2)}`,
-                }}
-              >
-                <Typography variant='h4' fontWeight={800}>
-                  {stat.value}
-                </Typography>
-                <Typography variant='body2' sx={{ color: alpha('#e2e8f0', 0.8) }}>
-                  {stat.label}
-                </Typography>
-              </Box>
-            </Grid>
-          ))}
-        </Grid>
-      </Paper>
-
-      <Grid container spacing={2.4}>
-        {modules.map((module) => (
-          <Grid item xs={12} sm={6} lg={3} key={module.title}>
-            <Paper
-              sx={{
-                p: { xs: 3, md: 3.5 },
-                height: '100%',
-                display: 'grid',
-                gap: 2,
-                background: alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.06 : 0.18),
-                border: `1px solid ${alpha(theme.palette.primary.main, 0.16)}`,
-              }}
-            >
-              <Stack spacing={1}>
-                <Typography variant='h6' fontWeight={700}>
-                  {module.title}
-                </Typography>
-                <Typography variant='body2' color='text.secondary'>
-                  {module.description}
-                </Typography>
-              </Stack>
-              <Button
-                component={RouterLink}
-                to={module.to}
-                variant='outlined'
-                endIcon={<ArrowForwardIcon />}
-                sx={{ justifySelf: 'flex-start' }}
-              >
-                Open module
-              </Button>
-            </Paper>
+          <Grid container spacing={{ xs: 2.5, md: 3.5 }}>
+            {takeaways.map((item, index) => (
+              <Grid item xs={12} md={4} key={item.title}>
+                <Stack spacing={1.6}>
+                  <Chip
+                    label={`Capability ${index + 1}`}
+                    size='small'
+                    sx={{
+                      width: 'fit-content',
+                      borderRadius: 999,
+                      fontWeight: 600,
+                      backgroundColor: alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.9 : 0.35),
+                    }}
+                  />
+                  <Typography variant='subtitle1' fontWeight={700}>
+                    {item.title}
+                  </Typography>
+                  <Typography variant='body2' color='text.secondary'>
+                    {item.description}
+                  </Typography>
+                </Stack>
+              </Grid>
+            ))}
           </Grid>
-        ))}
-      </Grid>
-
-      <Paper
-        sx={{
-          borderRadius: { xs: 3, md: 4 },
-          p: { xs: 4, md: 5 },
-          display: 'grid',
-          gap: { xs: 2.5, md: 3 },
-          background: theme.palette.mode === 'light'
-            ? alpha(theme.palette.secondary.main, 0.08)
-            : alpha(theme.palette.secondary.main, 0.22),
-        }}
-      >
-        <Typography variant='h5' fontWeight={700}>
-          Why teams choose London Nexus
-        </Typography>
-        <Stack spacing={1.5}>
-          {takeaways.map((line) => (
-            <Stack key={line} direction='row' spacing={1.2} alignItems='flex-start'>
-              <CheckCircleIcon color='primary' fontSize='small' sx={{ mt: '2px' }} />
-              <Typography variant='body2' color='text.secondary'>
-                {line}
-              </Typography>
-            </Stack>
-          ))}
         </Stack>
       </Paper>
 
-      <Paper
+      <Box
         sx={{
-          p: { xs: 4, md: 5 },
-          borderRadius: { xs: 3, md: 4 },
-          backgroundImage: `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.22)}, rgba(15,23,42,0.82)), url(${imageNight})`,
+          position: 'relative',
+          overflow: 'hidden',
+          borderRadius: { xs: 4, md: 6 },
+          p: { xs: 4, md: 5.2 },
+          backgroundImage: `linear-gradient(125deg, ${alpha('#020817', 0.7)}, rgba(2,8,23,0.92)), url(${imageNight})`,
           backgroundSize: 'cover',
           backgroundPosition: 'center',
           color: '#f8fafc',
           display: 'grid',
-          gap: 2.4,
+          gap: { xs: 2.8, md: 3.6 },
+          '&::after': {
+            content: '""',
+            position: 'absolute',
+            inset: 0,
+            background: `linear-gradient(160deg, ${alpha('#020817', 0.6)} 0%, transparent 45%)`,
+          },
         }}
       >
-        <Typography variant='h4' fontWeight={800}>
-          Built to impress on every screen.
-        </Typography>
-        <Typography sx={{ maxWidth: 520 }}>
-          From stakeholder demos on the go to executive briefings on 4K displays, the interface adapts fluidly. Swap
-          modes, curate datasets, and control admin tooling with the confidence of a polished brand.
-        </Typography>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }}>
-          <Button component={RouterLink} to='/signup' variant='contained' sx={{ minWidth: 180 }}>
+        <Stack spacing={1.5} sx={{ position: 'relative', zIndex: 1 }}>
+          <Typography variant='h4' fontWeight={800}>
+            Showcase-ready in every environment.
+          </Typography>
+          <Typography variant='body1' sx={{ maxWidth: 520, color: alpha('#e2e8f0', 0.85) }}>
+            Switch modes, upload assets, and personalise avatars without breaking stride. London Nexus is tuned for
+            dazzling demos and heads-down research alike.
+          </Typography>
+        </Stack>
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={1.5}
+          alignItems={{ xs: 'stretch', sm: 'center' }}
+          sx={{ position: 'relative', zIndex: 1 }}
+        >
+          <Button component={RouterLink} to='/signup' variant='contained' sx={{ minWidth: 190, borderRadius: 999 }}>
             Create an account
           </Button>
-          <Button component={RouterLink} to='/uploads' variant='outlined' color='inherit'>
+          <Button
+            component={RouterLink}
+            to='/uploads'
+            variant='outlined'
+            color='inherit'
+            sx={{ borderRadius: 999, borderColor: alpha('#f8fafc', 0.6) }}
+          >
             Explore uploads
           </Button>
+          <Button
+            component={RouterLink}
+            to='/admin'
+            color='inherit'
+            sx={{ borderRadius: 999, textTransform: 'none', opacity: 0.85 }}
+          >
+            Peek at admin console
+          </Button>
         </Stack>
-      </Paper>
+      </Box>
     </Stack>
   )
-}function Tourism() {
+}
+function Tourism({ user, progress, loading: progressLoading, onRefresh }) {
   const [items, setItems] = React.useState([])
-  const [loading, setLoading] = React.useState(false)
+  const [searchLoading, setSearchLoading] = React.useState(false)
   const [error, setError] = React.useState('')
   const [preview, setPreview] = React.useState(null)
   const defaults = React.useRef({ q: 'restaurants', type: 'all', near: 'London' })
+  const [visitPlace, setVisitPlace] = React.useState('')
+  const [visitNotes, setVisitNotes] = React.useState('')
+  const [photoSlots, setPhotoSlots] = React.useState([null, null])
+  const [visitError, setVisitError] = React.useState('')
+  const [visitSuccess, setVisitSuccess] = React.useState('')
+  const [isSubmittingVisit, setIsSubmittingVisit] = React.useState(false)
+  const visitFormRef = React.useRef(null)
+  const isAuthenticated = Boolean(user?.id)
+
+  const tourSummary = React.useMemo(() => summarizeTourProgress(progress), [progress])
+  const { visits, approvedVisits, pendingVisits, rejectedVisits, totalPoints } = tourSummary
+  const lifetimeVisits = visits.length
+
+  const { currentRank, nextRank, nextRankProgress, pointsToNextRank } = React.useMemo(
+    () => deriveRankState(totalPoints),
+    [totalPoints],
+  )
+
+  const level = React.useMemo(() => Math.max(1, Math.floor(totalPoints / 360) + 1), [totalPoints])
+  const RankIcon = currentRank.icon || UNRANKED_RANK.icon
+  const rankAccent = currentRank.accent || UNRANKED_RANK.accent
+
+  const toPreviewDataUrl = React.useCallback(
+    (file) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = () => reject(new Error('Could not read file'))
+        reader.readAsDataURL(file)
+      }),
+    [],
+  )
+
+  const handlePhotoSelect = React.useCallback(
+    (index) => async (event) => {
+      const file = event.target.files && event.target.files[0]
+      if (!file) return
+      if (file.size > 8 * 1024 * 1024) {
+        setVisitError('Please choose images smaller than 8 MB.')
+        event.target.value = ''
+        return
+      }
+      try {
+        const dataUrl = await toPreviewDataUrl(file)
+        setPhotoSlots((prev) => {
+          const clone = [...prev]
+          clone[index] = { name: file.name, dataUrl, file }
+          return clone
+        })
+        setVisitError('')
+        setVisitSuccess('')
+      } catch (err) {
+        setVisitError(err.message || 'Unable to load image preview.')
+      } finally {
+        event.target.value = ''
+      }
+    },
+    [toPreviewDataUrl],
+  )
+
+  const handleClearPhoto = React.useCallback((index) => {
+    setPhotoSlots((prev) => {
+      const clone = [...prev]
+      clone[index] = null
+      return clone
+    })
+    setVisitSuccess('')
+  }, [])
+
+  const handlePrefillVisit = React.useCallback(
+    (title) => {
+      setVisitPlace(title || '')
+      setVisitError('')
+      setVisitSuccess('')
+      if (visitFormRef.current) {
+        visitFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    },
+    [],
+  )
+
+  const handleSubmitVisit = React.useCallback(
+    async (event) => {
+      event.preventDefault()
+      if (!isAuthenticated) {
+        setVisitError('Log in or sign up to submit visits and earn ranks.')
+        return
+      }
+      const trimmedPlace = visitPlace.trim()
+      if (!trimmedPlace) {
+        setVisitError('Add the London location you explored.')
+        return
+      }
+      const preparedSlots = photoSlots.filter((slot) => {
+        if (!slot || typeof slot !== 'object') return false
+        const value = slot.file
+        if (!value) return false
+        if (typeof File !== 'undefined' && value instanceof File) return true
+        if (typeof Blob !== 'undefined' && value instanceof Blob) return true
+        return typeof value === 'object' && typeof value.size === 'number'
+      })
+      if (preparedSlots.length < 2) {
+        setVisitError('Upload both photos to verify your visit.')
+        return
+      }
+      setVisitError('')
+      setVisitSuccess('')
+      setIsSubmittingVisit(true)
+      try {
+        const form = new FormData()
+        form.append('place', trimmedPlace)
+        if (visitNotes.trim()) form.append('notes', visitNotes.trim())
+        preparedSlots.forEach((slot, index) => {
+          const file = slot.file
+          const fileName = (file && file.name) || `visit-photo-${index + 1}.jpg`
+          form.append(index === 0 ? 'photo1' : index === 1 ? 'photo2' : 'photos', file, fileName)
+        })
+        photoSlots.forEach((slot) => {
+          if (slot?.dataUrl && typeof slot.dataUrl === 'string' && slot.dataUrl.startsWith('data:')) {
+            form.append('photo_data_urls', slot.dataUrl)
+          }
+        })
+        await authFetchJSON('/api/tourism/visits', { method: 'POST', body: form })
+        setVisitPlace('')
+        setVisitNotes('')
+        setPhotoSlots([null, null])
+        setVisitSuccess('Visit submitted for review! Points unlock once an admin approves it.')
+        await Promise.resolve(onRefresh?.())
+      } catch (err) {
+        setVisitError(err.message || 'Unable to log your visit right now.')
+      } finally {
+        setIsSubmittingVisit(false)
+      }
+    },
+    [isAuthenticated, visitPlace, visitNotes, photoSlots, onRefresh],
+  )
 
   const insights = React.useMemo(
     () => [
@@ -412,7 +1014,7 @@ function Home() {
   )
 
   const runSearch = React.useCallback(async ({ q, type, near }) => {
-    setLoading(true)
+    setSearchLoading(true)
     setError('')
     try {
       const params = new URLSearchParams()
@@ -438,7 +1040,7 @@ function Home() {
       setError(formatError(err))
       setItems([])
     } finally {
-      setLoading(false)
+      setSearchLoading(false)
     }
   }, [])
 
@@ -461,16 +1063,28 @@ function Home() {
         <Grid item xs={12} md={6}>
           <Paper
             sx={{
-              p: { xs: 3, md: 3.5 },
-              borderRadius: 3,
+              position: 'relative',
+              overflow: 'hidden',
+              p: { xs: 3.2, md: 3.8 },
+              borderRadius: 4,
               height: '100%',
               display: 'grid',
-              gap: 1.6,
-              backgroundImage: 'linear-gradient(135deg, rgba(14,23,42,0.85), rgba(59,130,246,0.45))',
+              gap: 1.8,
+              background: (theme) =>
+                `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.3)}, ${alpha('#0b1220', 0.9)})`,
               color: '#f8fafc',
+              border: (theme) => `1px solid ${alpha(theme.palette.primary.main, 0.45)}`,
+              boxShadow: (theme) => `0 34px 68px ${alpha(theme.palette.primary.main, 0.32)}`,
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                inset: '-35% 50% auto -20%',
+                background: 'radial-gradient(circle, rgba(255,255,255,0.42), transparent 65%)',
+                opacity: 0.5,
+              },
             }}
           >
-            <Typography variant='subtitle2' sx={{ letterSpacing: 0.4 }}>
+            <Typography variant='subtitle2' sx={{ letterSpacing: 0.4, color: 'rgba(226,232,240,0.75)' }}>
               Suggested curation
             </Typography>
             <Typography variant='h5' fontWeight={700}>
@@ -483,14 +1097,327 @@ function Home() {
               <Button
                 variant='contained'
                 color='secondary'
-                onClick={() =>
-                  runSearch({ q: 'gallery', type: 'all', near: 'Shoreditch' })
-                }
+                onClick={() => runSearch({ q: 'gallery', type: 'all', near: 'Shoreditch' })}
+                sx={{ textTransform: 'none', borderRadius: 999 }}
               >
                 Load art crawl
               </Button>
-              <Button variant='outlined' color='inherit' onClick={() => setPreview(null)}>
+              <Button
+                variant='outlined'
+                color='inherit'
+                onClick={() => setPreview(null)}
+                sx={{ textTransform: 'none', borderRadius: 999, borderColor: 'rgba(248,250,252,0.6)' }}
+              >
                 Clear preview
+              </Button>
+            </Stack>
+          </Paper>
+        </Grid>
+      </Grid>
+
+      <Grid container spacing={2.4} sx={{ mt: 0.5 }}>
+        <Grid item xs={12} md={5}>
+          <Paper
+            sx={{
+              position: 'relative',
+              overflow: 'hidden',
+              p: { xs: 3, md: 3.4 },
+              borderRadius: 4,
+              display: 'grid',
+              gap: 1.8,
+              border: (theme) =>
+                `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.22 : 0.38)}`,
+              background: (theme) =>
+                theme.palette.mode === 'light'
+                  ? `linear-gradient(150deg, ${alpha(theme.palette.primary.light, 0.28)}, rgba(248,250,252,0.92))`
+                  : `linear-gradient(150deg, ${alpha('#0f172a', 0.86)}, rgba(15,23,42,0.8))`,
+              boxShadow: (theme) => `0 34px 62px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.22 : 0.36)}`,
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                inset: '-32% 44% auto -18%',
+                background: 'radial-gradient(circle, rgba(255,255,255,0.38), transparent 68%)',
+                opacity: 0.6,
+              },
+            }}
+          >
+            {progressLoading && (
+              <LinearProgress
+                variant='indeterminate'
+                sx={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  borderRadius: 0,
+                  opacity: 0.55,
+                }}
+              />
+            )}
+            <Stack spacing={1.4} sx={{ position: 'relative', zIndex: 1 }}>
+              <Avatar
+                variant='rounded'
+                sx={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 18,
+                  backgroundColor: (theme) => alpha(rankAccent, theme.palette.mode === 'light' ? 0.25 : 0.4),
+                  color: (theme) => (theme.palette.mode === 'light' ? theme.palette.common.black : theme.palette.common.white),
+                  border: (theme) => `1px solid ${alpha(rankAccent, theme.palette.mode === 'light' ? 0.4 : 0.65)}`,
+                }}
+              >
+                <RankIcon fontSize='medium' />
+              </Avatar>
+              <Typography variant='overline' sx={{ letterSpacing: 0.6, opacity: 0.8 }}>
+                Progress tracker
+              </Typography>
+              <Stack spacing={0.8}>
+                <Stack direction='row' spacing={1} alignItems='center'>
+                  <Typography variant='h4' fontWeight={800}>
+                    {totalPoints} pts
+                  </Typography>
+                  <Chip
+                    icon={<RankIcon fontSize='small' />}
+                    label={currentRank.title}
+                    variant='outlined'
+                    sx={{
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      backgroundColor: (theme) => alpha(rankAccent, theme.palette.mode === 'light' ? 0.22 : 0.35),
+                      borderColor: (theme) => alpha(rankAccent, theme.palette.mode === 'light' ? 0.42 : 0.6),
+                      color: (theme) => (theme.palette.mode === 'light' ? theme.palette.common.black : theme.palette.common.white),
+                    }}
+                  />
+                </Stack>
+                <Typography variant='body2' color='text.secondary'>
+                  Level {level} explorer {nextRank ? `- ${pointsToNextRank} pts to ${nextRank.title}` : '- top rank unlocked'}
+                </Typography>
+              </Stack>
+              <Box>
+                <LinearProgress
+                  variant='determinate'
+                  value={nextRankProgress}
+                  sx={{
+                    height: 10,
+                    borderRadius: 999,
+                    backgroundColor: (theme) => alpha(theme.palette.primary.main, 0.12),
+                    '& .MuiLinearProgress-bar': {
+                      borderRadius: 999,
+                    },
+                  }}
+                />
+                <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mt: 0.8 }}>
+                  {nextRank ? `${nextRankProgress}% towards ${nextRank.title}` : 'You have reached the pinnacle rank'}
+                </Typography>
+              </Box>
+              <Stack direction='row' spacing={1} flexWrap='wrap' useFlexGap>
+                <Chip
+                  icon={<CheckCircleIcon fontSize='small' />}
+                  label={`${approvedVisits.length} approved`}
+                  color='success'
+                  variant='outlined'
+                  sx={{ borderRadius: 999 }}
+                />
+                <Chip
+                  icon={<ScheduleIcon fontSize='small' />}
+                  label={`${pendingVisits.length} pending`}
+                  color='warning'
+                  variant='outlined'
+                  sx={{ borderRadius: 999 }}
+                />
+                <Chip
+                  icon={<CloudUploadIcon fontSize='small' />}
+                  label={`${lifetimeVisits} submissions`}
+                  variant='outlined'
+                  sx={{ borderRadius: 999 }}
+                />
+                {rejectedVisits.length > 0 && (
+                  <Chip
+                    label={`${rejectedVisits.length} rejected`}
+                    color='error'
+                    variant='outlined'
+                    sx={{ borderRadius: 999 }}
+                  />
+                )}
+              </Stack>
+              <Typography variant='caption' color='text.secondary'>
+                Keep checking back after an admin review—each approval pushes you up the tourist rankings.
+              </Typography>
+            </Stack>
+          </Paper>
+        </Grid>
+        <Grid item xs={12} md={7}>
+          <Paper
+            component='form'
+            ref={visitFormRef}
+            onSubmit={handleSubmitVisit}
+            sx={{
+              position: 'relative',
+              overflow: 'hidden',
+              p: { xs: 3.2, md: 3.4 },
+              borderRadius: 4,
+              display: 'grid',
+              gap: 1.6,
+              border: (theme) =>
+                `1px solid ${alpha(theme.palette.secondary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+              background: (theme) =>
+                theme.palette.mode === 'light'
+                  ? `linear-gradient(145deg, ${alpha(theme.palette.secondary.light, 0.18)}, #ffffff)`
+                  : `linear-gradient(145deg, ${alpha('#101827', 0.82)}, rgba(15,23,42,0.84))`,
+              boxShadow: (theme) => `0 32px 62px ${alpha(theme.palette.secondary.main, theme.palette.mode === 'light' ? 0.2 : 0.34)}`,
+            }}
+          >
+            <Stack spacing={1.2}>
+              <Typography variant='overline' sx={{ letterSpacing: 0.6, opacity: 0.8 }}>
+                Submit proof
+              </Typography>
+              <Typography variant='h6' fontWeight={700}>
+                Log a London experience
+              </Typography>
+              <Typography variant='body2' color='text.secondary'>
+                Upload two photos from your outing. Once an admin approves the evidence you will earn fresh points.
+              </Typography>
+              {!isAuthenticated && (
+                <Alert severity='info' sx={{ borderRadius: 3 }}>
+                  Sign in to upload photos and climb the explorer ranks.
+                </Alert>
+              )}
+            </Stack>
+            <TextField
+              label='Where did you go?'
+              value={visitPlace}
+              onChange={(event) => {
+                setVisitPlace(event.target.value)
+                setVisitSuccess('')
+              }}
+              placeholder='e.g. Sky Garden, Borough Market, Tate Modern'
+              required
+              disabled={!isAuthenticated || isSubmittingVisit}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  borderRadius: 3,
+                },
+              }}
+            />
+            <TextField
+              label='What stood out?'
+              value={visitNotes}
+              onChange={(event) => {
+                setVisitNotes(event.target.value)
+                setVisitSuccess('')
+              }}
+              multiline
+              minRows={3}
+              placeholder='Share a highlight, hidden gem, or travel tip for fellow explorers (optional)'
+              disabled={!isAuthenticated || isSubmittingVisit}
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  borderRadius: 3,
+                },
+              }}
+            />
+            <Stack spacing={1.2}>
+              <Typography variant='subtitle2' sx={{ fontWeight: 600 }}>
+                Proof of presence
+              </Typography>
+              <Typography variant='caption' color='text.secondary'>
+                Provide two different photos—think street view, interior shot, or the best dish you tried.
+              </Typography>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.4} alignItems={{ xs: 'stretch', sm: 'flex-start' }}>
+                {[0, 1].map((slot) => (
+                  <Box
+                    key={`photo-slot-${slot}`}
+                    sx={{
+                      flex: 1,
+                      display: 'grid',
+                      gap: 0.8,
+                    }}
+                  >
+                    <Button
+                      variant={photoSlots[slot] ? 'contained' : 'outlined'}
+                      color={photoSlots[slot] ? 'secondary' : 'inherit'}
+                      component='label'
+                      startIcon={photoSlots[slot] ? <CheckCircleIcon fontSize='small' /> : <CloudUploadIcon fontSize='small' />}
+                      disabled={!isAuthenticated || isSubmittingVisit}
+                      sx={{ textTransform: 'none', borderRadius: 999, justifyContent: 'flex-start' }}
+                    >
+                      {photoSlots[slot] ? 'Replace photo' : `Upload photo ${slot + 1}`}
+                      <input
+                        hidden
+                        type='file'
+                        accept='image/*'
+                        onChange={handlePhotoSelect(slot)}
+                        disabled={!isAuthenticated || isSubmittingVisit}
+                      />
+                    </Button>
+                    {photoSlots[slot] ? (
+                      <Stack spacing={0.6}>
+                        <Box
+                          component='img'
+                          src={photoSlots[slot].dataUrl}
+                          alt={`Proof ${slot + 1} for ${visitPlace || 'London visit'}`}
+                          loading='lazy'
+                          sx={{
+                            width: '100%',
+                            maxWidth: 220,
+                            height: 120,
+                            objectFit: 'cover',
+                            borderRadius: 2.2,
+                            border: (theme) => `1px solid ${alpha(theme.palette.primary.main, 0.28)}`,
+                          }}
+                        />
+                        <Typography variant='caption' color='text.secondary'>
+                          {photoSlots[slot].name}
+                        </Typography>
+                        <Button
+                          size='small'
+                          color='inherit'
+                          onClick={() => handleClearPhoto(slot)}
+                          disabled={isSubmittingVisit}
+                          sx={{ textTransform: 'none', alignSelf: 'flex-start' }}
+                        >
+                          Remove photo
+                        </Button>
+                      </Stack>
+                    ) : (
+                      <Typography variant='caption' color='text.secondary'>
+                        JPG or PNG, max 4&nbsp;MB.
+                      </Typography>
+                    )}
+                  </Box>
+                ))}
+              </Stack>
+            </Stack>
+            {visitSuccess && (
+              <Alert severity='success' sx={{ borderRadius: 3 }}>
+                {visitSuccess}
+              </Alert>
+            )}
+            {visitError && <Alert severity='error'>{visitError}</Alert>}
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
+              <Button
+                type='submit'
+                variant='contained'
+                disabled={!isAuthenticated || isSubmittingVisit}
+                startIcon={isSubmittingVisit ? <CircularProgress size={16} /> : <CloudUploadIcon fontSize='small' />}
+                sx={{ textTransform: 'none', borderRadius: 999 }}
+              >
+                Submit for approval
+              </Button>
+              <Button
+                type='button'
+                variant='text'
+                onClick={() => {
+                  setVisitPlace('')
+                  setVisitNotes('')
+                  setPhotoSlots([null, null])
+                  setVisitError('')
+                  setVisitSuccess('')
+                }}
+                disabled={isSubmittingVisit}
+                sx={{ textTransform: 'none', borderRadius: 999 }}
+              >
+                Reset form
               </Button>
             </Stack>
           </Paper>
@@ -513,32 +1440,147 @@ function Home() {
         defaultType={defaults.current.type}
         defaultLocation={defaults.current.near}
         actionLabel='Search venues'
-        loading={loading}
+        loading={searchLoading}
         onSubmit={runSearch}
       />
       {error && <Alert severity='error'>{error}</Alert>}
-      {!loading && items.length === 0 && !error && (
+      {!searchLoading && items.length === 0 && !error && (
         <EmptyState
           title='No venues matched that search'
           description='Search for hospitality themes (e.g., vegan brunch, design hotel, gallery) or adjust the radius.'
         />
       )}
       <ResultsGrid
-        loading={loading}
+        loading={searchLoading}
         items={items}
         renderItem={(item) => (
           <Grid item xs={12} md={6} lg={4} key={item.id}>
             <ResultCard
               {...item}
               primaryAction={
-                <Button size='small' onClick={() => setPreview(item)}>
+                <Button size='small' onClick={() => setPreview(item)} sx={{ textTransform: 'none', borderRadius: 999 }}>
                   Quick preview
+                </Button>
+              }
+              secondaryAction={
+                <Button
+                  size='small'
+                  variant='outlined'
+                  onClick={() => handlePrefillVisit(item.title)}
+                  sx={{ textTransform: 'none', borderRadius: 999 }}
+                >
+                  Log visit
                 </Button>
               }
             />
           </Grid>
         )}
       />
+      <Paper
+        sx={{
+          mt: 4,
+          p: { xs: 3.2, md: 3.6 },
+          borderRadius: 4,
+          display: 'grid',
+          gap: 1.8,
+          border: (theme) =>
+            `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.34)}`,
+          background: (theme) =>
+            theme.palette.mode === 'light'
+              ? `linear-gradient(150deg, ${alpha(theme.palette.primary.light, 0.18)}, rgba(248,250,252,0.94))`
+              : `linear-gradient(150deg, ${alpha('#0b1220', 0.86)}, rgba(11,18,32,0.84))`,
+          boxShadow: (theme) => `0 34px 60px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+        }}
+      >
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.2} alignItems={{ xs: 'flex-start', md: 'center' }}>
+          <Typography variant='h6' fontWeight={700}>
+            Journey log
+          </Typography>
+          <Box sx={{ flex: 1 }} />
+          <Chip label={`${lifetimeVisits} total submissions`} variant='outlined' sx={{ borderRadius: 999 }} />
+        </Stack>
+        <Typography variant='body2' color='text.secondary'>
+          Track every submission and its moderation outcome. Your points tally grows each time an admin marks a visit as
+          approved.
+        </Typography>
+        {visits.length === 0 ? (
+          <EmptyState
+            title='No memories logged yet'
+            description='Start your journey by logging a visit and sharing two photos to unlock your first rank upgrade.'
+          />
+        ) : (
+          <Stack spacing={1.6}>
+            {visits.map((visit) => {
+              const statusLabel =
+                visit.status === 'approved'
+                  ? 'Approved'
+                  : visit.status === 'rejected'
+                  ? 'Rejected'
+                  : 'Pending approval'
+              const statusColor = visit.status === 'approved' ? 'success' : visit.status === 'rejected' ? 'error' : 'warning'
+              const awardedPoints =
+                typeof visit.points === 'number' ? visit.points : visit.status === 'approved' ? TOUR_POINTS_PER_APPROVAL : 0
+              return (
+                <Box
+                  key={visit.id}
+                  sx={{
+                    p: { xs: 2.4, md: 2.6 },
+                    borderRadius: 3,
+                    backgroundColor: (theme) =>
+                      alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.75 : 0.25),
+                    border: (theme) => `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.12 : 0.28)}`,
+                    display: 'grid',
+                    gap: 1.1,
+                  }}
+                >
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }}>
+                    <Typography variant='subtitle1' fontWeight={600}>
+                      {visit.place}
+                    </Typography>
+                    <Box sx={{ flex: 1 }} />
+                    <Stack direction='row' spacing={1}>
+                      <Chip size='small' label={statusLabel} color={statusColor} variant='outlined' sx={{ borderRadius: 999 }} />
+                      {awardedPoints > 0 && (
+                        <Chip size='small' label={`+${awardedPoints} pts`} color='success' sx={{ borderRadius: 999 }} />
+                      )}
+                    </Stack>
+                  </Stack>
+                  <Typography variant='caption' color='text.secondary'>
+                    Submitted {formatDate(visit.submittedAt)}
+                    {visit.status === 'approved' && visit.approvedAt ? ` • Approved ${formatDate(visit.approvedAt)}` : ''}
+                    {visit.status === 'rejected' && visit.reviewedAt ? ` • Reviewed ${formatDate(visit.reviewedAt)}` : ''}
+                  </Typography>
+                  {visit.notes && (
+                    <Typography variant='body2' color='text.secondary'>
+                      "{visit.notes}"
+                    </Typography>
+                  )}
+                  {Array.isArray(visit.photos) && visit.photos.length > 0 && (
+                    <Stack direction='row' spacing={1.2} flexWrap='wrap' useFlexGap>
+                      {visit.photos.map((photo, photoIndex) => (
+                        <Box
+                          component='img'
+                          key={`${visit.id}-photo-${photoIndex}`}
+                          src={photo}
+                          alt={`Visit proof ${photoIndex + 1} for ${visit.place}`}
+                          loading='lazy'
+                          sx={{
+                            width: 120,
+                            height: 86,
+                            objectFit: 'cover',
+                            borderRadius: 1.8,
+                            border: (theme) => `1px solid ${alpha(theme.palette.primary.main, 0.24)}`,
+                          }}
+                        />
+                      ))}
+                    </Stack>
+                  )}
+                </Box>
+              )
+            })}
+          </Stack>
+        )}
+      </Paper>
       <Dialog open={Boolean(preview)} onClose={() => setPreview(null)} maxWidth='sm' fullWidth>
         <DialogTitle>{preview?.title}</DialogTitle>
         <DialogContent dividers>
@@ -646,13 +1688,25 @@ function Home() {
         <Grid item xs={12} md={6}>
           <Paper
             sx={{
-              p: { xs: 3, md: 3.5 },
-              borderRadius: 3,
+              position: 'relative',
+              overflow: 'hidden',
+              p: { xs: 3.2, md: 3.8 },
+              borderRadius: 4,
               height: '100%',
               display: 'grid',
-              gap: 1.4,
-              background: alpha('#1e293b', 0.9),
+              gap: 1.6,
+              background: (theme) =>
+                `linear-gradient(140deg, ${alpha(theme.palette.secondary.main, 0.28)}, ${alpha('#0f172a', 0.88)})`,
               color: '#f8fafc',
+              border: (theme) => `1px solid ${alpha(theme.palette.secondary.main, 0.45)}`,
+              boxShadow: (theme) => `0 32px 65px ${alpha(theme.palette.secondary.main, 0.32)}`,
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                inset: '-30% 35% auto -25%',
+                background: 'radial-gradient(circle, rgba(255,255,255,0.35), transparent 65%)',
+                opacity: 0.6,
+              },
             }}
           >
             <Typography variant='subtitle2' sx={{ letterSpacing: 0.4, color: 'rgba(226,232,240,0.75)' }}>
@@ -774,13 +1828,25 @@ function Home() {
         <Grid item xs={12} md={6}>
           <Paper
             sx={{
-              p: { xs: 3, md: 3.5 },
-              borderRadius: 3,
+              position: 'relative',
+              overflow: 'hidden',
+              p: { xs: 3.2, md: 3.8 },
+              borderRadius: 4,
               height: '100%',
               display: 'grid',
-              gap: 1.4,
-              background: alpha('#0f172a', 0.92),
+              gap: 1.6,
+              background: (theme) =>
+                `linear-gradient(150deg, ${alpha(theme.palette.primary.main, 0.28)}, ${alpha('#0f172a', 0.9)})`,
               color: '#f8fafc',
+              border: (theme) => `1px solid ${alpha(theme.palette.primary.main, 0.45)}`,
+              boxShadow: (theme) => `0 34px 68px ${alpha(theme.palette.primary.main, 0.32)}`,
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                inset: '-35% 55% auto -25%',
+                background: 'radial-gradient(circle, rgba(255,255,255,0.38), transparent 65%)',
+                opacity: 0.5,
+              },
             }}
           >
             <Typography variant='subtitle2' sx={{ letterSpacing: 0.4, color: 'rgba(226,232,240,0.75)' }}>
@@ -793,10 +1859,20 @@ function Home() {
               Start from the default "software engineer" search, then branch into design or product leadership roles with one click.
             </Typography>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} alignItems={{ xs: 'stretch', sm: 'center' }}>
-              <Button variant='contained' color='secondary' onClick={() => runSearch({ q: 'head of design' })}>
+              <Button
+                variant='contained'
+                color='secondary'
+                onClick={() => runSearch({ q: 'head of design' })}
+                sx={{ textTransform: 'none', borderRadius: 999 }}
+              >
                 Find design leads
               </Button>
-              <Button variant='outlined' color='inherit' onClick={() => runSearch({ q: 'chief of staff' })}>
+              <Button
+                variant='outlined'
+                color='inherit'
+                onClick={() => runSearch({ q: 'chief of staff' })}
+                sx={{ textTransform: 'none', borderRadius: 999, borderColor: 'rgba(248,250,252,0.6)' }}
+              >
                 Chief of staff
               </Button>
             </Stack>
@@ -896,14 +1972,24 @@ function Home() {
     setNewsLoading(true)
     setNewsError('')
     try {
-      const params = new URLSearchParams()
-      params.set('near', lastQuery.current)
-      const data = await fetchJSON(`/api/business/news?${params.toString()}`)
-      const mapped = (data?.items || []).map((item) => {
+      const searchTerm = (lastQuery.current || 'London').trim() || 'London'
+      const primaryParams = new URLSearchParams()
+      primaryParams.set('near', searchTerm)
+
+      let data
+      try {
+        data = await fetchJSON(`/api/business/news?${primaryParams.toString()}`)
+      } catch (_primaryError) {
+        const fallbackParams = new URLSearchParams()
+        fallbackParams.set('q', searchTerm)
+        data = await fetchJSON(`/api/news/business?${fallbackParams.toString()}`)
+      }
+
+      const mapped = (data?.items || []).map((item, index) => {
         const published = formatDate(item.published_at || item.date)
         const summary = item.summary ? (item.summary.length > 160 ? `${item.summary.slice(0, 157)}...` : item.summary) : null
         return {
-          id: item.id,
+          id: item.id || item.url || `news-${index}`,
           title: item.title,
           subtitle: summary || 'Latest headline',
           link: item.url,
@@ -943,13 +2029,25 @@ function Home() {
         <Grid item xs={12} md={6}>
           <Paper
             sx={{
-              p: { xs: 3, md: 3.5 },
-              borderRadius: 3,
+              position: 'relative',
+              overflow: 'hidden',
+              p: { xs: 3.2, md: 3.8 },
+              borderRadius: 4,
               height: '100%',
               display: 'grid',
-              gap: 1.5,
-              backgroundImage: 'linear-gradient(120deg, rgba(15,23,42,0.9), rgba(22,78,99,0.6))',
+              gap: 1.6,
+              background: (theme) =>
+                `linear-gradient(150deg, ${alpha(theme.palette.secondary.main, 0.3)}, ${alpha('#0b1220', 0.92)})`,
               color: '#f8fafc',
+              border: (theme) => `1px solid ${alpha(theme.palette.secondary.main, 0.48)}`,
+              boxShadow: (theme) => `0 34px 70px ${alpha(theme.palette.secondary.main, 0.32)}`,
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                inset: '-35% 45% auto -25%',
+                background: 'radial-gradient(circle, rgba(255,255,255,0.35), transparent 65%)',
+                opacity: 0.55,
+              },
             }}
           >
             <Typography variant='subtitle2' sx={{ letterSpacing: 0.4, color: 'rgba(226,232,240,0.75)' }}>
@@ -966,6 +2064,7 @@ function Home() {
               color='inherit'
               onClick={loadNews}
               startIcon={newsLoading ? <CircularProgress size={16} color='inherit' /> : <AutorenewIcon fontSize='small' />}
+              sx={{ textTransform: 'none', borderRadius: 999, borderColor: 'rgba(248,250,252,0.6)' }}
             >
               Refresh headlines
             </Button>
@@ -1001,13 +2100,33 @@ function Home() {
         )}
       />
 
-      <Paper sx={{ p: { xs: 3, md: 4 }, borderRadius: 3, display: 'grid', gap: 2 }}>
+      <Paper
+        sx={{
+          position: 'relative',
+          overflow: 'hidden',
+          p: { xs: 3.2, md: 4 },
+          borderRadius: 4,
+          display: 'grid',
+          gap: 2.2,
+          border: (theme) => `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.14 : 0.32)}`,
+          background: (theme) =>
+            theme.palette.mode === 'light'
+              ? `linear-gradient(135deg, ${alpha(theme.palette.primary.light, 0.18)}, #ffffff)`
+              : `linear-gradient(135deg, ${alpha('#101827', 0.85)}, ${alpha('#050b17', 0.92)})`,
+          boxShadow: (theme) => `0 36px 70px ${alpha(theme.palette.primary.main, 0.2)}`,
+        }}
+      >
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ xs: 'flex-start', md: 'center' }}>
           <Typography variant='h6' fontWeight={700}>
             Market headlines for {lastQuery.current}
           </Typography>
           <Box sx={{ flex: 1 }} />
-          <Button onClick={loadNews} disabled={newsLoading} startIcon={newsLoading ? <CircularProgress size={16} /> : <AutorenewIcon fontSize='small' />}>
+          <Button
+            onClick={loadNews}
+            disabled={newsLoading}
+            startIcon={newsLoading ? <CircularProgress size={16} /> : <AutorenewIcon fontSize='small' />}
+            sx={{ textTransform: 'none', borderRadius: 999 }}
+          >
             Refresh news
           </Button>
         </Stack>
@@ -1028,17 +2147,65 @@ function Home() {
       </Paper>
     </Page>
   )
-}function Admin() {
+}function Admin({ pendingProgress, pendingLoading, onRefreshPending, onRefreshMine }) {
   const [query, setQuery] = React.useState('')
   const [rows, setRows] = React.useState(sampleAdminRows)
+  const [reviewNotes, setReviewNotes] = React.useState({})
+  const [processingVisitId, setProcessingVisitId] = React.useState(null)
+  const [reviewMessage, setReviewMessage] = React.useState(null)
+  const [allProgress, setAllProgress] = React.useState(INITIAL_TOUR_PROGRESS)
+  const [allLoading, setAllLoading] = React.useState(false)
+
+  const refreshAll = React.useCallback(async () => {
+    setAllLoading(true)
+    try {
+      const data = await authFetchJSON('/api/tourism/progress?scope=all&limit=200')
+      setAllProgress(ensureTourProgress(data))
+    } catch {
+      setAllProgress(INITIAL_TOUR_PROGRESS)
+    } finally {
+      setAllLoading(false)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    refreshAll()
+  }, [refreshAll])
+
+  const pendingSummary = React.useMemo(() => summarizeTourProgress(pendingProgress), [pendingProgress])
+  const queueVisits = pendingSummary.visits
+  const pendingVisitCount = queueVisits.length
+
+  const allSummary = React.useMemo(() => summarizeTourProgress(allProgress), [allProgress])
+  const approvedVisitCount = allSummary.approvedVisits.length
+  const rejectedVisitCount = allSummary.rejectedVisits.length
+  const totalPointsAwarded = allSummary.totalPoints
 
   const insights = React.useMemo(
     () => [
-      { label: 'Workflow automations', value: '8', helper: 'Deployable directly from the console.', icon: <TuneIcon fontSize='small' /> },
-      { label: 'Pending reviews', value: rows.filter((r) => r.status === 'Review').length.toString(), helper: 'Awaiting governance sign-off.', icon: <AssignmentTurnedInIcon fontSize='small' />, tone: 'secondary' },
-      { label: 'Asset coverage', value: '100%', helper: 'Uploads mirrored to the public CDN node.', icon: <CloudDoneIcon fontSize='small' />, tone: 'warning' },
+      {
+        label: 'Tour submissions pending',
+        value: pendingVisitCount.toString(),
+        helper: 'Awaiting photo evidence checks before points can be released.',
+        icon: <AssignmentTurnedInIcon fontSize='small' />,
+        tone: pendingVisitCount > 0 ? 'warning' : 'secondary',
+      },
+      {
+        label: 'Journeys approved',
+        value: approvedVisitCount.toString(),
+        helper: 'Explorers rewarded with experience points.',
+        icon: <CheckCircleIcon fontSize='small' />,
+        tone: approvedVisitCount > 0 ? 'success' : 'info',
+      },
+      {
+        label: 'Points awarded',
+        value: `${totalPointsAwarded} pts`,
+        helper: rejectedVisitCount > 0 ? `${rejectedVisitCount} submissions declined.` : 'All submissions rewarded so far.',
+        icon: <TrendingUpIcon fontSize='small' />,
+        tone: totalPointsAwarded > 0 ? 'success' : 'secondary',
+      },
     ],
-    [rows],
+    [approvedVisitCount, pendingVisitCount, rejectedVisitCount, totalPointsAwarded],
   )
 
   const handleSearch = (event) => {
@@ -1058,6 +2225,54 @@ function Home() {
     )
   }
 
+  const handleUpdateNote = React.useCallback((visitId, value) => {
+    setReviewNotes((prev) => ({ ...prev, [visitId]: value }))
+  }, [setReviewNotes])
+
+  const handleDecision = React.useCallback(
+    async (visitId, decision) => {
+      if (!visitId || !['approve', 'reject'].includes(decision)) return
+      setProcessingVisitId(visitId)
+      try {
+        const payload = {
+          status: decision === 'approve' ? 'approved' : 'rejected',
+          adminNote: reviewNotes[visitId] || '',
+        }
+        if (decision === 'approve') {
+          payload.points = TOUR_POINTS_PER_APPROVAL
+        }
+        await authFetchJSON(`/api/tourism/visits/${visitId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        })
+        setReviewNotes((prev) => {
+          const next = { ...prev }
+          delete next[visitId]
+          return next
+        })
+        if (onRefreshPending) await onRefreshPending()
+        await refreshAll()
+        if (onRefreshMine) await onRefreshMine()
+        setReviewMessage(
+          decision === 'approve'
+            ? { text: 'Visit approved and points awarded.', severity: 'success' }
+            : { text: 'Visit rejected. The explorer will be notified.', severity: 'warning' },
+        )
+      } catch (err) {
+        setReviewMessage({ text: err.message || 'Failed to update visit.', severity: 'error' })
+      } finally {
+        setProcessingVisitId(null)
+      }
+    },
+    [onRefreshPending, refreshAll, onRefreshMine, reviewNotes],
+  )
+
+  React.useEffect(() => {
+    if (!reviewMessage) return
+    const timeout = window.setTimeout(() => setReviewMessage(null), 4200)
+    return () => window.clearTimeout(timeout)
+  }, [reviewMessage])
+
   return (
     <Page
       badge='Operations'
@@ -1076,12 +2291,25 @@ function Home() {
         component='form'
         onSubmit={handleSearch}
         sx={{
-          p: { xs: 3, md: 3.5 },
-          borderRadius: 3,
+          position: 'relative',
+          overflow: 'hidden',
+          p: { xs: 3.2, md: 3.6 },
+          borderRadius: 4,
           display: 'grid',
-          gap: 2,
-          border: (theme) => `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.14 : 0.24)}`,
-          background: (theme) => alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.05 : 0.2),
+          gap: 2.4,
+          border: (theme) => `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.32)}`,
+          background: (theme) =>
+            theme.palette.mode === 'light'
+              ? `linear-gradient(140deg, ${alpha(theme.palette.primary.light, 0.24)}, #ffffff)`
+              : `linear-gradient(140deg, ${alpha('#101827', 0.8)}, ${alpha('#050b17', 0.92)})`,
+          boxShadow: (theme) => `0 34px 70px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.2 : 0.32)}`,
+          '&::before': {
+            content: '""',
+            position: 'absolute',
+            inset: '-30% 45% auto -25%',
+            background: 'radial-gradient(circle, rgba(255,255,255,0.35), transparent 65%)',
+            opacity: 0.45,
+          },
         }}
       >
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', md: 'center' }}>
@@ -1090,20 +2318,211 @@ function Home() {
             label='Filter records'
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            sx={{ flex: 1 }}
+            sx={{
+              flex: 1,
+              '& .MuiOutlinedInput-root': {
+                borderRadius: 3,
+                '& fieldset': { borderColor: alpha('#2563eb', 0.25) },
+                '&:hover fieldset': { borderColor: alpha('#2563eb', 0.55) },
+                '&.Mui-focused fieldset': { borderColor: '#2563eb' },
+              },
+            }}
             placeholder='e.g. innovation, logistics, education'
           />
           <Stack direction='row' spacing={1}>
-            <Button type='submit' variant='contained'>
+            <Button type='submit' variant='contained' sx={{ textTransform: 'none', borderRadius: 999 }}>
               Search
             </Button>
-            <Button variant='outlined'>Add record</Button>
-            <Button variant='outlined'>Export CSV</Button>
-          </Stack>
-        </Stack>
+            <Button variant='outlined' sx={{ textTransform: 'none', borderRadius: 999 }}>
+              Add record
+            </Button>
+            <Button variant='outlined' sx={{ textTransform: 'none', borderRadius: 999 }}>
+              Export CSV
+            </Button>
+         </Stack>
+       </Stack>
         <Typography variant='body2' color='text.secondary'>
           Use filters to surface datasets ready for review or archive. Search by status, category, or keyword.
         </Typography>
+      </Paper>
+
+      <Paper
+        sx={{
+          mt: 3.2,
+          p: { xs: 3.2, md: 3.6 },
+          borderRadius: 4,
+          position: 'relative',
+          overflow: 'hidden',
+          display: 'grid',
+          gap: 1.8,
+          border: (theme) => `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.28)}`,
+          background: (theme) =>
+            theme.palette.mode === 'light'
+              ? `linear-gradient(145deg, ${alpha(theme.palette.primary.light, 0.18)}, rgba(248,250,252,0.94))`
+              : `linear-gradient(145deg, ${alpha('#0f172a', 0.82)}, rgba(15,23,42,0.82))`,
+          boxShadow: (theme) => `0 32px 64px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+        }}
+      >
+        {(pendingLoading || allLoading) && (
+          <LinearProgress
+            variant='indeterminate'
+            sx={{ position: 'absolute', top: 0, left: 0, right: 0, borderRadius: 0, opacity: 0.55 }}
+          />
+        )}
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.2} alignItems={{ xs: 'flex-start', md: 'center' }}>
+          <Typography variant='h6' fontWeight={700}>
+            Tour submission queue
+          </Typography>
+          <Box sx={{ flex: 1 }} />
+          <Stack direction='row' spacing={1} flexWrap='wrap'>
+            <Chip size='small' label={`${pendingVisitCount} pending`} color='warning' variant='outlined' sx={{ borderRadius: 999 }} />
+            <Chip size='small' label={`${approvedVisitCount} approved`} color='success' variant='outlined' sx={{ borderRadius: 999 }} />
+            <Chip size='small' label={`${rejectedVisitCount} rejected`} color='error' variant='outlined' sx={{ borderRadius: 999 }} />
+          </Stack>
+        </Stack>
+        <Typography variant='body2' color='text.secondary'>
+          Review explorer submissions, verify their photo evidence, and decide whether to award experience points.
+        </Typography>
+        {reviewMessage && (
+          <Alert severity={reviewMessage.severity} onClose={() => setReviewMessage(null)} sx={{ borderRadius: 3 }}>
+            {reviewMessage.text}
+          </Alert>
+        )}
+        {queueVisits.length === 0 ? (
+          <Stack spacing={1.6}>
+            <EmptyState
+              title='Nothing waiting in the queue'
+              description='All submitted journeys have been reviewed. Fresh uploads will appear here automatically.'
+            />
+            {approvedVisitCount > 0 && (
+              <Stack spacing={0.8}>
+                <Typography variant='subtitle2'>Recent approvals</Typography>
+                <Stack direction='row' spacing={1} flexWrap='wrap' useFlexGap>
+                  {allSummary.approvedVisits.slice(0, 4).map((visit) => (
+                    <Chip
+                      key={`approved-${visit.id}`}
+                      label={`${visit.place} • ${formatDate(visit.approvedAt || visit.reviewedAt || visit.submittedAt)}`}
+                      color='success'
+                      variant='outlined'
+                      sx={{ borderRadius: 999 }}
+                    />
+                  ))}
+                </Stack>
+              </Stack>
+            )}
+          </Stack>
+        ) : (
+          <Stack spacing={1.8}>
+            {queueVisits.map((visit) => {
+              const defaultReward =
+                typeof visit.points === 'number' && visit.points > 0 ? visit.points : TOUR_POINTS_PER_APPROVAL
+              const isProcessing = processingVisitId === visit.id
+              const disabled = pendingLoading || isProcessing
+              return (
+                <Box
+                  key={visit.id}
+                  sx={{
+                    p: { xs: 2.4, md: 2.8 },
+                    borderRadius: 3,
+                    display: 'grid',
+                    gap: 1.2,
+                    backgroundColor: (theme) =>
+                      alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.75 : 0.25),
+                    border: (theme) => `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.12 : 0.26)}`,
+                  }}
+                >
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }}>
+                  <Typography variant='subtitle1' fontWeight={600}>
+                    {visit.place}
+                  </Typography>
+                  <Box sx={{ flex: 1 }} />
+                  <Chip size='small' label='Awaiting review' color='warning' sx={{ borderRadius: 999 }} />
+                </Stack>
+                {visit.userName && (
+                  <Typography variant='caption' color='text.secondary'>
+                    Submitted by {visit.userName}
+                  </Typography>
+                )}
+                  <Typography variant='caption' color='text.secondary'>
+                    Submitted {formatDate(visit.submittedAt)}
+                  </Typography>
+                  <Stack direction='row' spacing={1} flexWrap='wrap'>
+                    <Chip size='small' label={`Reward: ${defaultReward} pts`} color='success' variant='outlined' sx={{ borderRadius: 999 }} />
+                    <Chip
+                      size='small'
+                      label={`${Array.isArray(visit.photos) ? visit.photos.length : 0} photos`}
+                      variant='outlined'
+                      sx={{ borderRadius: 999 }}
+                    />
+                  </Stack>
+                  {visit.notes && (
+                    <Typography variant='body2' color='text.secondary'>
+                      "{visit.notes}"
+                    </Typography>
+                  )}
+                  {Array.isArray(visit.photos) && visit.photos.length > 0 && (
+                    <Stack direction='row' spacing={1.2} flexWrap='wrap' useFlexGap>
+                      {visit.photos.map((photo, index) => (
+                        <Box
+                          component='img'
+                          key={`${visit.id}-pending-photo-${index}`}
+                          src={photo}
+                          alt={`Submitted proof ${index + 1} for ${visit.place}`}
+                          loading='lazy'
+                          sx={{
+                            width: 140,
+                            height: 95,
+                            objectFit: 'cover',
+                            borderRadius: 2,
+                            border: (theme) => `1px solid ${alpha(theme.palette.primary.main, 0.24)}`,
+                          }}
+                        />
+                      ))}
+                    </Stack>
+                  )}
+                  <TextField
+                    label='Admin notes (optional)'
+                    value={reviewNotes[visit.id] || ''}
+                    onChange={(event) => handleUpdateNote(visit.id, event.target.value)}
+                    multiline
+                    minRows={2}
+                    placeholder='Share feedback or context for the explorer'
+                    sx={{
+                      '& .MuiOutlinedInput-root': {
+                        borderRadius: 3,
+                      },
+                    }}
+                  />
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    spacing={1}
+                    alignItems={{ xs: 'stretch', sm: 'center' }}
+                  >
+                    <Button
+                      variant='contained'
+                      color='success'
+                      startIcon={isProcessing ? <CircularProgress size={16} /> : <CheckCircleIcon fontSize='small' />}
+                      disabled={disabled}
+                      onClick={() => handleDecision(visit.id, 'approve')}
+                      sx={{ textTransform: 'none', borderRadius: 999 }}
+                    >
+                      Approve & award {defaultReward} pts
+                    </Button>
+                    <Button
+                      variant='outlined'
+                      color='error'
+                      disabled={disabled}
+                      onClick={() => handleDecision(visit.id, 'reject')}
+                      sx={{ textTransform: 'none', borderRadius: 999 }}
+                    >
+                      Reject submission
+                    </Button>
+                  </Stack>
+                </Box>
+              )
+            })}
+          </Stack>
+        )}
       </Paper>
 
       <Grid container spacing={2.4}>
@@ -1111,15 +2530,25 @@ function Home() {
           <Grid item xs={12} md={6} key={row.id}>
             <Paper
               sx={{
-                p: { xs: 3, md: 3.4 },
-                borderRadius: 3,
+                position: 'relative',
+                overflow: 'hidden',
+                p: { xs: 3.2, md: 3.6 },
+                borderRadius: 4,
                 display: 'grid',
-                gap: 1.4,
+                gap: 1.6,
                 height: '100%',
                 background: (theme) =>
                   theme.palette.mode === 'light'
-                    ? `linear-gradient(140deg, ${alpha(theme.palette.primary.main, 0.1)} 0%, rgba(255,255,255,0.9) 70%)`
-                    : `linear-gradient(140deg, ${alpha('#0f172a', 0.8)} 0%, rgba(15,23,42,0.6) 70%)`,
+                    ? `linear-gradient(150deg, ${alpha(theme.palette.primary.main, 0.12)} 0%, rgba(255,255,255,0.92) 70%)`
+                    : `linear-gradient(150deg, ${alpha('#0f172a', 0.82)} 0%, rgba(15,23,42,0.65) 70%)`,
+                border: (theme) => `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+                boxShadow: (theme) => `0 30px 60px ${alpha(theme.palette.primary.main, 0.22)}`,
+                '&::before': {
+                  content: '""',
+                  position: 'absolute',
+                  inset: '-32% 48% auto -18%',
+                  background: 'radial-gradient(circle, rgba(37,99,235,0.22), transparent 65%)',
+                },
               }}
             >
               <Stack spacing={0.6}>
@@ -1132,13 +2561,13 @@ function Home() {
               </Stack>
               <Stack direction='row' spacing={1} flexWrap='wrap'>
                 <Chip size='small' label={row.category} color='primary' variant='outlined' />
-                <Chip size='small' label={`Status â€¢ ${row.status}`} />
+                <Chip size='small' label={`Status: ${row.status}`} />
               </Stack>
               <Stack direction='row' spacing={1}>
-                <Button size='small' variant='contained'>
+                <Button size='small' variant='contained' sx={{ textTransform: 'none', borderRadius: 999 }}>
                   Open workflow
                 </Button>
-                <Button size='small' variant='outlined'>
+                <Button size='small' variant='outlined' sx={{ textTransform: 'none', borderRadius: 999 }}>
                   Archive
                 </Button>
               </Stack>
@@ -1407,12 +2836,23 @@ function Transport() {
         <Grid item xs={12} md={4}>
           <Paper
             sx={{
-              p: { xs: 3, md: 3.5 },
-              borderRadius: 3,
+              position: 'relative',
+              overflow: 'hidden',
+              p: { xs: 3.2, md: 3.6 },
+              borderRadius: 4,
               display: 'grid',
-              gap: 2.4,
-              border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.12 : 0.25)}`,
-              backgroundColor: alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.05 : 0.18),
+              gap: 2.6,
+              border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.32)}`,
+              background: theme.palette.mode === 'light'
+                ? `linear-gradient(150deg, ${alpha(theme.palette.primary.light, 0.2)}, rgba(248,250,252,0.95))`
+                : `linear-gradient(150deg, ${alpha('#0f172a', 0.82)}, rgba(15,23,42,0.75))`,
+              boxShadow: `0 34px 70px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                inset: '-30% 45% auto -20%',
+                background: 'radial-gradient(circle, rgba(37,99,235,0.22), transparent 65%)',
+              },
             }}
           >
             <Stack spacing={1}>
@@ -1434,10 +2874,11 @@ function Transport() {
                   <Box
                     key={layer.key}
                     sx={{
-                      p: 1.8,
-                      borderRadius: 2,
-                      border: `1px solid ${alpha(layer.color, selected ? 0.45 : 0.16)}`,
-                      backgroundColor: alpha(layer.color, selected ? 0.12 : 0.05),
+                      p: 1.9,
+                      borderRadius: 3,
+                      border: `1px solid ${alpha(layer.color, selected ? 0.5 : 0.18)}`,
+                      background: `linear-gradient(135deg, ${alpha(layer.color, selected ? 0.24 : 0.08)}, ${alpha('#0f172a', 0.05)})`,
+                      boxShadow: `0 18px 32px ${alpha(layer.color, 0.18)}`,
                     }}
                   >
                     <Stack spacing={1.2}>
@@ -1464,6 +2905,7 @@ function Transport() {
                             fontWeight: 600,
                             backgroundColor: alpha(layer.color, selected ? 0.24 : 0.12),
                             color: selected ? layer.color : alpha(layer.color, 0.9),
+                            borderRadius: 999,
                           }}
                         />
                       </Stack>
@@ -1514,12 +2956,19 @@ function Transport() {
         <Grid item xs={12} md={8}>
           <Paper
             sx={{
-              p: { xs: 2, md: 2.5 },
-              borderRadius: 3,
+              position: 'relative',
+              overflow: 'hidden',
+              p: { xs: 2.2, md: 2.8 },
+              borderRadius: 4,
               height: '100%',
               display: 'flex',
               flexDirection: 'column',
               gap: 1.6,
+              border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.3)}`,
+              background: theme.palette.mode === 'light'
+                ? `linear-gradient(140deg, ${alpha('#e2e8f0', 0.55)}, #ffffff)`
+                : `linear-gradient(140deg, ${alpha('#0b1220', 0.85)}, ${alpha('#050b17', 0.95)})`,
+              boxShadow: `0 36px 72px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
             }}
           >
             <Typography variant='subtitle1' fontWeight={700}>
@@ -1570,22 +3019,24 @@ function Transport() {
               </MapContainer>
               {markers.length === 0 && (
                 <Stack
-                  spacing={1.2}
+                  spacing={1.4}
                   justifyContent='center'
                   alignItems='center'
                   sx={{
                     position: 'absolute',
                     inset: 0,
-                    backgroundColor: alpha('#0f172a', theme.palette.mode === 'light' ? 0.06 : 0.28),
-                    color: theme.palette.mode === 'light' ? '#0f172a' : '#e2e8f0',
+                    background: theme.palette.mode === 'light'
+                      ? `linear-gradient(165deg, ${alpha('#94a3b8', 0.2)}, rgba(241,245,249,0.92))`
+                      : `linear-gradient(165deg, ${alpha('#0f172a', 0.78)}, rgba(15,23,42,0.65))`,
+                    color: theme.palette.mode === 'light' ? '#0b1220' : '#e2e8f0',
                     textAlign: 'center',
-                    px: 3,
+                    px: 3.2,
                   }}
                 >
                   {hasActiveLayer && anyLoading ? (
                     <>
                       <CircularProgress size={24} />
-                      <Typography variant='body2'>Fetching data for the active layers…</Typography>
+                      <Typography variant='body2'>Fetching data for the active layers...</Typography>
                     </>
                   ) : (
                     <>
@@ -1875,6 +3326,7 @@ function AvatarDialog({ open, onClose, onSaved }) {
   const fileRef = React.useRef(null)
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState('')
+  const theme = useTheme()
 
   const saveUrl = async () => {
     if (!url.trim()) return
@@ -1941,28 +3393,83 @@ function AvatarDialog({ open, onClose, onSaved }) {
   }
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Profile image</DialogTitle>
-      <DialogContent dividers>
-        <Stack spacing={2}>
-          <Typography variant="body2" color="text.secondary">
-            Set a public photo via URL or upload a file up to 5MB. Supported formats: JPG, PNG, WebP, GIF.
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth='sm'
+      fullWidth
+      PaperProps={{
+        sx: {
+          borderRadius: 4,
+          border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.2 : 0.35)}`,
+          background: theme.palette.mode === 'light'
+            ? `linear-gradient(135deg, ${alpha(theme.palette.primary.light, 0.22)}, #ffffff)`
+            : `linear-gradient(135deg, ${alpha('#111b2f', 0.9)}, ${alpha('#050b17', 0.95)})`,
+          boxShadow: `0 45px 90px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.2 : 0.45)}`,
+        },
+      }}
+    >
+      {loading && <LinearProgress sx={{ position: 'absolute', inset: 0, height: 3, borderRadius: '4px 4px 0 0' }} />}
+      <DialogTitle sx={{ pb: 0 }}>
+        <Stack spacing={0.6}>
+          <Typography variant='h6' fontWeight={800}>
+            Personalise your presence
           </Typography>
-          {error && <Alert severity="error">{error}</Alert>}
-          <TextField label='Avatar URL' placeholder='https://...' value={url} onChange={(e) => setUrl(e.target.value)} fullWidth />
-          <Stack direction="row" spacing={1}>
-            <Button onClick={() => fileRef.current?.click()} disabled={loading}>
+          <Typography variant='body2' color='text.secondary'>
+            Upload a fresh avatar or point to an existing URL. We cache images under 5MB.
+          </Typography>
+        </Stack>
+      </DialogTitle>
+      <DialogContent dividers sx={{ pt: 3.2 }}>
+        <Stack spacing={2.2}>
+          {error && <Alert severity='error'>{error}</Alert>}
+          <TextField
+            label='Avatar URL'
+            placeholder='https://...'
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            fullWidth
+            sx={{
+              '& .MuiOutlinedInput-root': {
+                borderRadius: 3,
+                '& fieldset': { borderColor: alpha(theme.palette.primary.main, 0.2) },
+                '&:hover fieldset': { borderColor: theme.palette.primary.main },
+                '&.Mui-focused fieldset': { borderColor: theme.palette.primary.main },
+              },
+            }}
+          />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} alignItems={{ xs: 'stretch', sm: 'center' }}>
+            <Button
+              onClick={() => fileRef.current?.click()}
+              disabled={loading}
+              variant='outlined'
+              startIcon={<UploadFileIcon />}
+            >
               Upload from device
             </Button>
-            <input ref={fileRef} type='file' accept='image/*' style={{ display: 'none' }} onChange={(e) => upload(e.target.files?.[0] || null)} />
+            <Typography variant='body2' color='text.secondary'>
+              JPG, PNG, WebP, or GIF  -  Max 5MB
+            </Typography>
           </Stack>
+          <input
+            ref={fileRef}
+            type='file'
+            accept='image/*'
+            style={{ display: 'none' }}
+            onChange={(e) => upload(e.target.files?.[0] || null)}
+          />
         </Stack>
       </DialogContent>
-      <DialogActions>
+      <DialogActions sx={{ px: 3, py: 2.2 }}>
         <Button onClick={onClose} disabled={loading}>
           Close
         </Button>
-        <Button onClick={saveUrl} variant="contained" disabled={loading} startIcon={loading ? <CircularProgress size={16} /> : <CheckCircleIcon />}>
+        <Button
+          onClick={saveUrl}
+          variant='contained'
+          disabled={loading}
+          startIcon={loading ? <CircularProgress size={16} /> : <CheckCircleIcon />}
+        >
           Save
         </Button>
       </DialogActions>
@@ -1974,64 +3481,95 @@ function Page({ badge, title, description, actions = null, children }) {
 
   return (
     <Stack spacing={{ xs: 4, md: 6 }}>
-      <Paper
+      <Box
         sx={{
           position: 'relative',
           overflow: 'hidden',
-          borderRadius: { xs: 3, md: 4 },
+          borderRadius: { xs: 4, md: 5 },
           px: { xs: 3, md: 5 },
-          py: { xs: 4, md: 6 },
-          background:
+          py: { xs: 3.8, md: 5 },
+          border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.32)}`,
+          background: theme.palette.mode === 'light'
+            ? `linear-gradient(120deg, ${alpha(theme.palette.primary.light, 0.35)} 0%, ${alpha('#ffffff', 0.88)} 60%, #ffffff 100%)`
+            : `linear-gradient(120deg, ${alpha('#101827', 0.82)} 0%, ${alpha('#050b17', 0.92)} 60%)`,
+          boxShadow:
             theme.palette.mode === 'light'
-              ? `linear-gradient(140deg, ${alpha(theme.palette.primary.main, 0.12)} 0%, ${alpha('#eef2ff', 0.95)} 60%)`
-              : `linear-gradient(140deg, ${alpha('#0f172a', 0.7)} 0%, ${alpha('#1e293b', 0.9)} 65%)`,
-          color: theme.palette.mode === 'light' ? '#0b1225' : '#f8fafc',
+              ? `0 40px 80px ${alpha(theme.palette.primary.main, 0.18)}`
+              : `0 40px 80px ${alpha('#000000', 0.38)}`,
+          display: 'grid',
+          gap: { xs: 3, md: 3.5 },
+          '&::before': {
+            content: '""',
+            position: 'absolute',
+            inset: -1,
+            background: `radial-gradient(circle at 18% -10%, ${alpha(theme.palette.secondary.main, 0.4)} 0%, transparent 55%)`,
+          },
+          '&::after': {
+            content: '""',
+            position: 'absolute',
+            inset: 0,
+            backgroundImage: `linear-gradient(90deg, ${alpha('#ffffff', theme.palette.mode === 'light' ? 0.16 : 0.08)} 1px, transparent 1px), linear-gradient(0deg, ${alpha('#ffffff', theme.palette.mode === 'light' ? 0.16 : 0.08)} 1px, transparent 1px)`,
+            backgroundSize: '220px 220px',
+            opacity: theme.palette.mode === 'light' ? 0.2 : 0.12,
+          },
         }}
       >
-        <Box
-          sx={{
-            position: 'absolute',
-            inset: '-20% auto auto 55%',
-            width: { xs: 200, md: 320 },
-            height: { xs: 200, md: 320 },
-            background: `radial-gradient(circle, ${alpha(theme.palette.secondary.main, 0.45)}, transparent 60%)`,
-            opacity: theme.palette.mode === 'light' ? 0.7 : 0.45,
-            filter: 'blur(0px)',
-            transform: 'rotate(18deg)',
-          }}
-        />
-        <Stack spacing={2.2} sx={{ position: 'relative', zIndex: 1, maxWidth: 640 }}>
-          {badge && (
-            <Chip
-              label={badge}
-              sx={{
-                width: 'fit-content',
-                fontWeight: 600,
-                letterSpacing: 0.4,
-                backgroundColor: alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.28),
-                color: theme.palette.mode === 'light' ? theme.palette.primary.dark : theme.palette.secondary.light,
-              }}
-            />
-          )}
-          <Typography variant='h3' fontWeight={800} sx={{ lineHeight: 1.05 }}>
-            {title}
-          </Typography>
-          {description && (
-            <Typography sx={{ maxWidth: 520, color: alpha(theme.palette.mode === 'light' ? '#1e293b' : '#cbd5f5', 0.9) }}>
-              {description}
+        <Stack
+          direction={{ xs: 'column', md: 'row' }}
+          spacing={{ xs: 3, md: 4 }}
+          justifyContent='space-between'
+          alignItems={{ md: 'center' }}
+          sx={{ position: 'relative', zIndex: 1 }}
+        >
+          <Stack spacing={2} sx={{ maxWidth: { md: 640 } }}>
+            {badge && (
+              <Chip
+                label={badge}
+                sx={{
+                  width: 'fit-content',
+                  px: 2.2,
+                  py: 0.5,
+                  fontWeight: 600,
+                  letterSpacing: 0.5,
+                  borderRadius: 16,
+                  backgroundColor: alpha(theme.palette.secondary.main, theme.palette.mode === 'light' ? 0.16 : 0.32),
+                  color: theme.palette.mode === 'light' ? theme.palette.secondary.dark : theme.palette.secondary.light,
+                }}
+              />
+            )}
+            <Typography variant='h3' fontWeight={800} sx={{ lineHeight: { xs: 1.15, md: 1.05 } }}>
+              {title}
             </Typography>
-          )}
+            {description && (
+              <Typography sx={{ maxWidth: 520, color: alpha(theme.palette.text.primary, 0.72) }}>
+                {description}
+              </Typography>
+            )}
+          </Stack>
           {actions && (
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.2} alignItems={{ xs: 'stretch', sm: 'center' }}>
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.2}
+              alignItems={{ xs: 'stretch', sm: 'center' }}
+              sx={{
+                backgroundColor: alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.8 : 0.2),
+                borderRadius: 24,
+                px: { xs: 2, sm: 2.4 },
+                py: { xs: 1.2, sm: 1.4 },
+                border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.2 : 0.35)}`,
+                boxShadow: `0 18px 35px ${alpha(theme.palette.primary.main, 0.18)}`,
+              }}
+            >
               {actions}
             </Stack>
           )}
         </Stack>
-      </Paper>
-      <Stack spacing={{ xs: 3, md: 4 }}>{children}</Stack>
+      </Box>
+      <Stack spacing={{ xs: 3, md: 4.5 }}>{children}</Stack>
     </Stack>
   )
-}function SearchBar({
+}
+function SearchBar({
   heading = "Search the dataset",
   description = "Combine filters to focus the most relevant entries.",
   placeholder,
@@ -2067,102 +3605,169 @@ function Page({ badge, title, description, actions = null, children }) {
     onSubmit?.({ q: query.trim(), type, near: near.trim() })
   }
 
+  const fieldSx = {
+    '& .MuiOutlinedInput-root': {
+      borderRadius: 18,
+      backgroundColor: alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.9 : 0.18),
+      transition: 'box-shadow .25s ease, border-color .25s ease',
+      '& fieldset': {
+        borderColor: 'transparent',
+      },
+      '&:hover fieldset': {
+        borderColor: alpha(theme.palette.primary.main, 0.34),
+      },
+      '&.Mui-focused fieldset': {
+        borderColor: theme.palette.primary.main,
+      },
+      '&.Mui-focused': {
+        boxShadow: `0 0 0 3px ${alpha(theme.palette.primary.main, 0.18)}`,
+      },
+    },
+    '& .MuiInputBase-input': {
+      py: 1.2,
+    },
+  }
+
+  const gridColumnsMd = withType && withLocation
+    ? 'minmax(240px, 2fr) minmax(180px, 1fr) minmax(180px, 1fr) minmax(160px, 0.8fr)'
+    : withType || withLocation
+    ? 'minmax(240px, 2fr) minmax(200px, 1fr) minmax(160px, 0.8fr)'
+    : 'minmax(240px, 2fr) minmax(180px, 0.8fr)'
+
   return (
     <Paper
       component='form'
       onSubmit={handleSubmit}
       sx={{
-        p: { xs: 3, md: 4 },
-        borderRadius: 3,
-        border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.12 : 0.2)}`,
-        background: alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.06 : 0.18),
+        position: 'relative',
+        overflow: 'hidden',
+        borderRadius: { xs: 3, md: 4 },
+        px: { xs: 3, md: 4 },
+        py: { xs: 3, md: 4 },
+        border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.14 : 0.32)}`,
+        background: theme.palette.mode === 'light'
+          ? alpha(theme.palette.primary.main, 0.08)
+          : alpha(theme.palette.primary.main, 0.22),
+        boxShadow: `0 24px 55px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+        backdropFilter: 'blur(18px)',
         display: 'grid',
-        gap: { xs: 2.5, md: 3 },
       }}
     >
-      <Stack spacing={0.8}>
-        <Typography variant='subtitle2' fontWeight={700} color='text.primary'>
-          {heading}
-        </Typography>
-        <Typography variant='body2' color='text.secondary'>
-          {description}
-        </Typography>
-      </Stack>
-      <Box
-        sx={{
-          display: 'grid',
-          gap: { xs: 1.25, md: 1.5 },
-          gridTemplateColumns: { md: 'repeat(auto-fit, minmax(220px, 1fr))' },
-        }}
-      >
-        <TextField
-          placeholder={placeholder}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          size='small'
-          label='Keyword'
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position='start'>
-                <SearchRoundedIcon fontSize='small' />
-              </InputAdornment>
-            ),
-          }}
-        />
-        {withType && (
-          <TextField
-            select
-            size='small'
-            SelectProps={{ native: true }}
-            label='Type'
-            value={type}
-            onChange={(e) => setType(e.target.value)}
-          >
-            {typeOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </TextField>
-        )}
-        {withLocation && (
-          <TextField
-            value={near}
-            onChange={(e) => setNear(e.target.value)}
-            size='small'
-            label='Near'
-            placeholder='London'
-          />
-        )}
-        <Button
-          type='submit'
-          variant='contained'
-          disabled={loading}
-          startIcon={loading ? <CircularProgress size={16} /> : <SearchRoundedIcon />}
+      <Stack spacing={{ xs: 2.4, md: 3 }} sx={{ position: 'relative', zIndex: 1 }}>
+        <Stack spacing={0.6}>
+          <Typography variant='subtitle2' fontWeight={700} color='text.primary'>
+            {heading}
+          </Typography>
+          <Typography variant='body2' color='text.secondary'>
+            {description}
+          </Typography>
+        </Stack>
+        <Box
           sx={{
-            alignSelf: { xs: 'stretch', md: 'center' },
-            justifySelf: { md: 'flex-end' },
-            minHeight: 48,
+            display: 'grid',
+            gap: { xs: 1.2, md: 1.6 },
+            gridTemplateColumns: { md: gridColumnsMd },
+            alignItems: 'center',
           }}
         >
-          {actionLabel}
-        </Button>
-      </Box>
+          <TextField
+            placeholder={placeholder}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            size='small'
+            label='Keyword'
+            sx={fieldSx}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position='start'>
+                  <SearchRoundedIcon fontSize='small' />
+                </InputAdornment>
+              ),
+            }}
+          />
+          {withType && (
+            <TextField
+              select
+              size='small'
+              label='Type'
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+              sx={fieldSx}
+            >
+              {typeOptions.map((option) => (
+                <MenuItem key={option.value} value={option.value}>
+                  {option.label}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+          {withLocation && (
+            <TextField
+              value={near}
+              onChange={(e) => setNear(e.target.value)}
+              size='small'
+              label='Near'
+              placeholder='London'
+              sx={fieldSx}
+            />
+          )}
+          <Button
+            type='submit'
+            variant='contained'
+            disabled={loading}
+            startIcon={loading ? <CircularProgress size={16} /> : <SearchRoundedIcon />}
+            sx={{
+              borderRadius: 999,
+              px: { xs: 2.6, md: 3 },
+              py: 1.4,
+              justifySelf: { md: 'flex-end' },
+              minHeight: 48,
+              textTransform: 'none',
+              fontWeight: 600,
+            }}
+          >
+            {loading ? 'Searching...' : actionLabel}
+          </Button>
+        </Box>
+        {loading && (
+          <LinearProgress
+            color='primary'
+            sx={{
+              height: 3,
+              borderRadius: 999,
+              backgroundColor: alpha(theme.palette.primary.main, 0.2),
+            }}
+          />
+        )}
+      </Stack>
     </Paper>
   )
 }
-
 function ResultsGrid({ loading, items, renderItem, skeletonCount = 6 }) {
+  const theme = useTheme()
+
   return (
-    <Grid container spacing={2.4}>
+    <Grid container spacing={2.6}>
       {loading
         ? Array.from({ length: skeletonCount }).map((_, idx) => (
             <Grid item xs={12} md={6} lg={4} key={'skeleton-' + idx}>
-              <Paper sx={{ p: 2.5, height: '100%', display: 'grid', gap: 1.5 }}>
-                <Skeleton variant='text' width='60%' />
-                <Skeleton variant='text' />
-                <Skeleton variant='rectangular' height={118} sx={{ borderRadius: 2 }} />
-                <Skeleton variant='text' width='40%' />
+              <Paper
+                sx={{
+                  p: { xs: 2.6, md: 3 },
+                  borderRadius: 4,
+                  border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.28)}`,
+                  background: theme.palette.mode === 'light'
+                    ? `linear-gradient(135deg, ${alpha('#eef2ff', 0.65)}, ${alpha('#ffffff', 0.8)})`
+                    : `linear-gradient(135deg, ${alpha('#111b2f', 0.65)}, ${alpha('#0b1220', 0.9)})`,
+                  boxShadow: `0 28px 55px ${alpha(theme.palette.primary.main, 0.16)}`,
+                  display: 'grid',
+                  gap: 1.3,
+                }}
+              >
+                <Skeleton variant='text' width='62%' sx={{ bgcolor: alpha(theme.palette.primary.main, 0.18) }} />
+                <Skeleton variant='text' width='82%' sx={{ bgcolor: alpha(theme.palette.primary.main, 0.12) }} />
+                <Skeleton variant='rectangular' height={118} sx={{ borderRadius: 3, bgcolor: alpha(theme.palette.primary.main, 0.08) }} />
+                <Skeleton variant='text' width='48%' sx={{ bgcolor: alpha(theme.palette.primary.main, 0.1) }} />
               </Paper>
             </Grid>
           ))
@@ -2170,7 +3775,6 @@ function ResultsGrid({ loading, items, renderItem, skeletonCount = 6 }) {
     </Grid>
   )
 }
-
 function InsightCard({ icon = null, label, value, helper, tone = 'primary' }) {
   const theme = useTheme()
   const palette = theme.palette[tone] || theme.palette.primary
@@ -2178,41 +3782,55 @@ function InsightCard({ icon = null, label, value, helper, tone = 'primary' }) {
   return (
     <Paper
       sx={{
-        p: { xs: 2.6, md: 3 },
-        borderRadius: 3,
+        position: 'relative',
+        overflow: 'hidden',
+        p: { xs: 2.8, md: 3.2 },
+        borderRadius: 4,
         height: '100%',
         display: 'grid',
-        gap: 1,
+        gap: 1.2,
         alignContent: 'flex-start',
-        background: alpha(palette.main, theme.palette.mode === 'light' ? 0.08 : 0.22),
-        border: `1px solid ${alpha(palette.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+        background: `linear-gradient(135deg, ${alpha(palette.main, theme.palette.mode === 'light' ? 0.16 : 0.26)}, ${alpha(palette.main, theme.palette.mode === 'light' ? 0.05 : 0.18)})`,
+        border: `1px solid ${alpha(palette.main, theme.palette.mode === 'light' ? 0.28 : 0.4)}`,
+        boxShadow: `0 30px 60px ${alpha(palette.main, 0.22)}`,
+        color: theme.palette.mode === 'light' ? palette.dark : palette.contrastText,
+        '&::before': {
+          content: '""',
+          position: 'absolute',
+          inset: '-30% auto auto -25%',
+          width: 180,
+          height: 180,
+          background: `radial-gradient(circle, ${alpha(palette.light || palette.main, 0.5)} 0%, transparent 65%)`,
+          opacity: 0.6,
+        },
       }}
     >
-      <Stack direction='row' spacing={1.2} alignItems='center'>
+      <Stack direction='row' spacing={1.2} alignItems='center' sx={{ position: 'relative', zIndex: 1 }}>
         {icon && (
           <Box
             sx={{
-              width: 40,
-              height: 40,
-              borderRadius: 12,
+              width: 44,
+              height: 44,
+              borderRadius: 14,
               display: 'grid',
               placeItems: 'center',
-              backgroundColor: alpha(palette.main, theme.palette.mode === 'light' ? 0.22 : 0.35),
-              color: theme.palette.mode === 'light' ? palette.dark : palette.light,
+              backgroundColor: alpha(palette.contrastText, 0.12),
+              color: palette.contrastText,
+              border: `1px solid ${alpha(palette.contrastText, 0.24)}`,
             }}
           >
             {icon}
           </Box>
         )}
-        <Typography variant='body2' color='text.secondary'>
+        <Typography variant='body2' sx={{ color: alpha(palette.contrastText, 0.8) }}>
           {label}
         </Typography>
       </Stack>
-      <Typography variant='h5' fontWeight={700}>
+      <Typography variant='h4' fontWeight={800} sx={{ position: 'relative', zIndex: 1 }}>
         {value}
       </Typography>
       {helper && (
-        <Typography variant='body2' color='text.secondary'>
+        <Typography variant='body2' sx={{ color: alpha(palette.contrastText, 0.75), position: 'relative', zIndex: 1 }}>
           {helper}
         </Typography>
       )}
@@ -2223,54 +3841,94 @@ function EmptyState({ icon, title, description }) {
   return (
     <Paper
       sx={{
-        p: { xs: 3, md: 4 },
-        borderRadius: 3,
-        border: (theme) => `1px dashed ${alpha(theme.palette.primary.main, 0.2)}`,
-        background: (theme) => alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.05 : 0.12),
+        position: 'relative',
+        overflow: 'hidden',
+        p: { xs: 3.4, md: 4.2 },
+        borderRadius: 4,
+        border: (theme) => `1px dashed ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.3 : 0.45)}`,
+        background: (theme) =>
+          theme.palette.mode === 'light'
+            ? alpha(theme.palette.primary.light, 0.18)
+            : alpha(theme.palette.primary.main, 0.24),
         display: 'grid',
-        gap: 1,
+        gap: 1.2,
         justifyItems: 'center',
+        textAlign: 'center',
+        boxShadow: (theme) => `0 24px 55px ${alpha(theme.palette.primary.main, 0.18)}`,
+        '&::before': {
+          content: '""',
+          position: 'absolute',
+          inset: 0,
+          background: 'radial-gradient(circle at top, rgba(255,255,255,0.45), transparent 55%)',
+        },
       }}
     >
-      {icon && <Box sx={{ color: 'primary.main', mb: 1.5 }}>{icon}</Box>}
-      <Typography variant='h6' fontWeight={700}>
+      {icon && <Box sx={{ color: 'primary.main', mb: 1.2, position: 'relative', zIndex: 1 }}>{icon}</Box>}
+      <Typography variant='h6' fontWeight={700} sx={{ position: 'relative', zIndex: 1 }}>
         {title}
       </Typography>
       {description && (
-        <Typography color='text.secondary' sx={{ maxWidth: 520 }}>
+        <Typography color='text.secondary' sx={{ maxWidth: 520, position: 'relative', zIndex: 1 }}>
           {description}
         </Typography>
       )}
     </Paper>
   )
 }
-
 function AuthPage({ title, subtitle, onSubmit, loading, error, actions, children }) {
   const theme = useTheme()
   return (
     <Box
       sx={{
+        position: 'relative',
         display: 'grid',
         placeItems: 'center',
-        minHeight: '70vh',
-        py: 6,
-        background: alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.05 : 0.15),
-        borderRadius: 3,
+        minHeight: '72vh',
+        py: { xs: 6, md: 8 },
+        '&::before': {
+          content: '""',
+          position: 'absolute',
+          inset: 0,
+          background: theme.palette.mode === 'light'
+            ? `radial-gradient(circle at top, ${alpha(theme.palette.primary.light, 0.35)} 0%, transparent 55%)`
+            : `radial-gradient(circle at top, ${alpha(theme.palette.primary.main, 0.35)} 0%, transparent 55%)`,
+        },
       }}
     >
       <Paper
         component='form'
         onSubmit={onSubmit}
         sx={{
-          p: { xs: 3, md: 4 },
+          position: 'relative',
+          overflow: 'hidden',
           width: '100%',
-          maxWidth: 440,
+          maxWidth: 460,
+          px: { xs: 3.2, md: 4 },
+          py: { xs: 3.2, md: 4.4 },
+          borderRadius: { xs: 4, md: 5 },
           display: 'grid',
-          gap: 2,
+          gap: 2.2,
+          border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.18 : 0.32)}`,
+          background: theme.palette.mode === 'light'
+            ? `linear-gradient(140deg, ${alpha(theme.palette.primary.light, 0.22)} 0%, #ffffff 60%)`
+            : `linear-gradient(140deg, ${alpha('#101827', 0.8)} 0%, ${alpha('#050b17', 0.92)} 60%)`,
+          boxShadow: `0 40px 80px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.2 : 0.35)}`,
         }}
       >
-        <Stack spacing={0.5}>
-          <Typography variant='h5' fontWeight={700}>
+        {loading && (
+          <LinearProgress
+            sx={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 3,
+              borderRadius: '0 0 12px 12px',
+            }}
+          />
+        )}
+        <Stack spacing={1} sx={{ position: 'relative', zIndex: 1 }}>
+          <Typography variant='h5' fontWeight={800}>
             {title}
           </Typography>
           {subtitle && (
@@ -2280,13 +3938,14 @@ function AuthPage({ title, subtitle, onSubmit, loading, error, actions, children
           )}
         </Stack>
         {error && <Alert severity='error'>{error}</Alert>}
-        <Stack spacing={1.5}>{children}</Stack>
-        {actions}
+        <Stack spacing={1.6}>{children}</Stack>
+        {actions && (
+          <Box sx={{ color: 'text.secondary', fontSize: 14 }}>{actions}</Box>
+        )}
       </Paper>
     </Box>
   )
 }
-
 const sampleAdminRows = [
   { id: 'row-1', name: 'London Innovation Hub', category: 'Startup', status: 'Active', description: 'Community workspace and accelerator for seed-stage startups in Southbank.' },
   { id: 'row-2', name: 'City Centre Library', category: 'Education', status: 'Active', description: 'Flagship library with extended study hours and dedicated research staff.' },
@@ -2374,6 +4033,26 @@ const copyToClipboard = async (text) => {
     document.body.removeChild(textarea)
   }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

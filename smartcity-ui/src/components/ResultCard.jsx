@@ -31,10 +31,9 @@ export default function ResultCard({
 
   const backgroundAccent = React.useMemo(
     () =>
-      `linear-gradient(135deg, ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.14 : 0.28)}, ${alpha(
-        theme.palette.secondary.main,
-        theme.palette.mode === 'light' ? 0.12 : 0.25,
-      )})`,
+      theme.palette.mode === 'light'
+        ? `linear-gradient(150deg, ${alpha(theme.palette.primary.light, 0.24)}, rgba(248,250,252,0.92))`
+        : `linear-gradient(150deg, ${alpha('#0f172a', 0.82)}, rgba(15,23,42,0.72))`,
     [theme],
   )
 
@@ -48,19 +47,26 @@ export default function ResultCard({
           flexDirection: 'column',
           minHeight: 240,
           background: backgroundAccent,
-          border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.12 : 0.22)}`,
+          border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.3)}`,
+          boxShadow: `0 32px 60px ${alpha(theme.palette.primary.main, theme.palette.mode === 'light' ? 0.16 : 0.3)}`,
           transition: 'transform .28s ease, box-shadow .28s ease',
           '&:hover': {
-            transform: 'translateY(-6px)',
-            boxShadow: `0 30px 60px ${alpha(theme.palette.primary.main, 0.22)}`,
+            transform: 'translateY(-8px)',
+            boxShadow: `0 40px 75px ${alpha(theme.palette.secondary.main, 0.28)}`,
           },
           '&::after': {
             content: '""',
             position: 'absolute',
             inset: 0,
-            background: 'radial-gradient(circle at top right, rgba(255,255,255,0.45), transparent 45%)',
+            background: 'radial-gradient(circle at top right, rgba(255,255,255,0.35), transparent 45%)',
             opacity: theme.palette.mode === 'light' ? 0.55 : 0.25,
             pointerEvents: 'none',
+          },
+          '&::before': {
+            content: '""',
+            position: 'absolute',
+            inset: '-35% 55% auto -20%',
+            background: `radial-gradient(circle, ${alpha(theme.palette.secondary.main, 0.32)}, transparent 65%)`,
           },
         }}
       >
@@ -73,15 +79,16 @@ export default function ResultCard({
                 sx={{
                   borderRadius: 999,
                   fontWeight: 600,
-                  letterSpacing: 0.3,
-                  backgroundColor: alpha(theme.palette.primary.main, 0.16),
-                  color: theme.palette.primary.dark,
+                  letterSpacing: 0.4,
+                  backgroundColor: alpha(theme.palette.primary.main, 0.22),
+                  color: theme.palette.mode === 'light' ? theme.palette.primary.dark : theme.palette.primary.light,
+                  px: 1.2,
                 }}
               />
             )}
           </Stack>
           <Box>
-            <Typography variant='h6' sx={{ fontWeight: 700, lineHeight: 1.35 }}>
+            <Typography variant='h6' sx={{ fontWeight: 700, lineHeight: 1.3 }}>
               {title}
             </Typography>
             <Typography variant='body2' color='text.secondary' sx={{ mt: 1 }}>
@@ -97,10 +104,10 @@ export default function ResultCard({
                   size='small'
                   variant='outlined'
                   sx={{
-                    borderRadius: 10,
-                    borderColor: alpha(theme.palette.primary.main, 0.35),
-                    backgroundColor: alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.75 : 0.25),
-                    color: theme.palette.text.secondary,
+                    borderRadius: 999,
+                    borderColor: alpha(theme.palette.primary.main, 0.28),
+                    backgroundColor: alpha(theme.palette.background.paper, theme.palette.mode === 'light' ? 0.9 : 0.18),
+                    color: alpha(theme.palette.text.primary, 0.75),
                     fontWeight: 500,
                   }}
                 />
@@ -116,7 +123,7 @@ export default function ResultCard({
             position: 'relative',
             zIndex: 1,
             px: 3,
-            py: 2,
+            py: 2.2,
             display: 'flex',
             flexWrap: 'wrap',
             gap: 1,
@@ -131,6 +138,7 @@ export default function ResultCard({
               href={link}
               target='_blank'
               rel='noreferrer'
+              sx={{ textTransform: 'none', borderRadius: 999 }}
             >
               Visit
             </Button>
@@ -143,6 +151,7 @@ export default function ResultCard({
               href={`https://www.google.com/maps?q=${lat},${lon}`}
               target='_blank'
               rel='noreferrer'
+              sx={{ textTransform: 'none', borderRadius: 999 }}
             >
               Map
             </Button>

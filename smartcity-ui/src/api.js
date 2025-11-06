@@ -6,12 +6,19 @@ export const fetchJSON = async (path) => {
   return r.json()
 }
 
-export const authFetchJSON = async (path, options={}) => {
+export const authFetchJSON = async (path, options = {}) => {
   const token = localStorage.getItem('smartcity:token')
-  const r = await fetch(`${API_BASE}${path}`, { ...options, headers: { 'Content-Type':'application/json', ...(options.headers||{}), ...(token? { Authorization: `Bearer ${token}` } : {}) } })
+  const bodyIsFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData
+  const headers = {
+    ...(options.headers || {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  }
+  if (!bodyIsFormData && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json'
+  }
+  const r = await fetch(`${API_BASE}${path}`, { ...options, headers })
   const ct = r.headers.get('content-type')||''
   const data = ct.includes('json') ? await r.json() : await r.text()
   if(!r.ok) throw new Error(data?.error || (typeof data==='string'? data : 'Request failed'))
   return data
 }
-

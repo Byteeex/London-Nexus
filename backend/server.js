@@ -25,8 +25,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 const AVATAR_DIR = path.join(UPLOAD_DIR, 'avatars');
 const IMAGE_DIR = path.join(UPLOAD_DIR, 'images');
+const TOUR_VISIT_DIR = path.join(UPLOAD_DIR, 'tour-visits');
 try { fs.mkdirSync(AVATAR_DIR, { recursive: true }); } catch {}
 try { fs.mkdirSync(IMAGE_DIR, { recursive: true }); } catch {}
+try { fs.mkdirSync(TOUR_VISIT_DIR, { recursive: true }); } catch {}
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', index: false }));
 
 app.use(cors({
@@ -40,6 +42,150 @@ app.use(morgan('dev'));
 app.use(rateLimit({ windowMs: 60_000, max: 60 }));
 
 const transitHub = createDefaultTransitHub();
+const TOUR_POINTS_PER_APPROVAL = 120;
+
+const UNRANKED_RANK = {
+  title: 'Unranked',
+  minPoints: 0,
+  accent: '#94a3b8',
+};
+
+const TOUR_RANKS = [
+  { minPoints: 120, title: 'Iron', accent: '#a8a29e' },
+  { minPoints: 360, title: 'Bronze', accent: '#b36b3d' },
+  { minPoints: 720, title: 'Silver', accent: '#cbd5f5' },
+  { minPoints: 1080, title: 'Gold', accent: '#fbbf24' },
+  { minPoints: 1560, title: 'Platinium', accent: '#a5f3fc' },
+  { minPoints: 2040, title: 'Diamond', accent: '#67e8f9' },
+  { minPoints: 2640, title: 'Emerald', accent: '#34d399' },
+  { minPoints: 3360, title: 'Immortal', accent: '#f87171' },
+];
+
+const deriveRankState = (totalPoints = 0) => {
+  const ordered = [...TOUR_RANKS].sort((a, b) => a.minPoints - b.minPoints);
+  let currentRank = UNRANKED_RANK;
+  let nextRank = null;
+  for (const rank of ordered) {
+    if (totalPoints >= rank.minPoints) {
+      currentRank = rank;
+    } else {
+      nextRank = rank;
+      break;
+    }
+  }
+  if (!nextRank) {
+    return {
+      currentRank,
+      nextRank: null,
+      nextRankProgress: 100,
+      pointsToNextRank: 0,
+    };
+  }
+  const currentMin = currentRank === UNRANKED_RANK ? 0 : currentRank.minPoints;
+  const span = nextRank.minPoints - currentMin || TOUR_POINTS_PER_APPROVAL;
+  const progress = Math.min(100, Math.round(((totalPoints - currentMin) / span) * 100));
+  const remaining = Math.max(0, nextRank.minPoints - totalPoints);
+  return {
+    currentRank,
+    nextRank,
+    nextRankProgress: progress,
+    pointsToNextRank: remaining,
+  };
+};
+
+const mapVisitRow = (row) => {
+  const photos = [row.photo_url_1, row.photo_url_2].filter(Boolean);
+  return {
+    id: row.id,
+    userId: row.user_id,
+    userName: row.user_name || null,
+    place: row.place,
+    notes: row.notes || '',
+    photos,
+    status: row.status,
+    points: row.points_awarded || 0,
+    adminNote: row.admin_note || '',
+    adminId: row.admin_id || null,
+    submittedAt: row.submitted_at,
+    reviewedAt: row.reviewed_at,
+    approvedAt: row.status === 'approved' ? row.reviewed_at : null,
+  };
+};
+
+const fetchTourProgress = async ({ requester, scope = 'mine', limit = 100, userId }) => {
+  const requesterId = requester?.id;
+  const requesterRole = requester?.role;
+  const isAdmin = requesterRole === 'admin';
+  const lowerScope = String(scope || 'mine').toLowerCase();
+  const sanitizedLimit = Math.max(1, Math.min(200, Number(limit) || 100));
+  let whereClause = '';
+  const params = [];
+  let rankUserId = null;
+
+  if (!isAdmin || lowerScope === 'mine') {
+    whereClause = 'tv.user_id = ?';
+    params.push(requesterId);
+    rankUserId = requesterId;
+  } else if (lowerScope === 'pending') {
+    whereClause = "tv.status = 'pending'";
+  } else if (lowerScope === 'user' && userId) {
+    whereClause = 'tv.user_id = ?';
+    params.push(userId);
+    rankUserId = userId;
+  } else {
+    whereClause = '1=1';
+  }
+
+  let rows;
+  try {
+    [rows] = await pool.query(
+      `
+        SELECT tv.*, u.name AS user_name, u.email AS user_email
+        FROM tour_visits tv
+        LEFT JOIN users u ON u.id = tv.user_id
+        ${whereClause ? `WHERE ${whereClause}` : ''}
+        ORDER BY tv.submitted_at DESC
+        LIMIT ?
+      `,
+      [...params, sanitizedLimit],
+    );
+  } catch (e) {
+    if (e && e.code === 'ER_NO_SUCH_TABLE') {
+      return {
+        scope: lowerScope,
+        visits: [],
+        totals: { totalPoints: 0, approved: 0, pending: 0, rejected: 0, submissions: 0 },
+        rank: rankUserId ? deriveRankState(0) : null,
+      };
+    }
+    throw e;
+  }
+
+  const visits = rows.map(mapVisitRow);
+  const totals = visits.reduce(
+    (acc, visit) => {
+      acc.submissions += 1;
+      if (visit.status === 'approved') {
+        acc.approved += 1;
+        acc.totalPoints += visit.points || 0;
+      } else if (visit.status === 'pending') {
+        acc.pending += 1;
+      } else if (visit.status === 'rejected') {
+        acc.rejected += 1;
+      }
+      return acc;
+    },
+    { totalPoints: 0, approved: 0, pending: 0, rejected: 0, submissions: 0 },
+  );
+  const rank = rankUserId ? deriveRankState(totals.totalPoints) : null;
+
+  return {
+    scope: lowerScope,
+    visits,
+    totals,
+    rank,
+  };
+};
 
 const withTimeout = async (promise, ms = 10000) => {
   const ctl = new AbortController();
@@ -272,6 +418,75 @@ const imageUpload = multer({
   }
 });
 
+const tourVisitStorage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, TOUR_VISIT_DIR),
+  filename: (req, file, cb) => {
+    const userId = req.user?.sub || 'u';
+    const ts = Date.now();
+    const ext = (path.extname(file.originalname) || '').toLowerCase() || '.jpg';
+    const safeBase = String(file.originalname || 'photo')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '') || 'photo';
+    cb(null, `${userId}-${ts}-${safeBase}${ext}`);
+  },
+});
+const tourVisitUpload = multer({
+  storage: tourVisitStorage,
+  limits: { fileSize: 8 * 1024 * 1024 }, // 8MB per photo
+  fileFilter: (req, file, cb) => {
+    const ok = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'].includes(file.mimetype);
+    cb(ok ? null : new Error('Only image files (jpg/png/webp/gif) allowed'));
+  },
+});
+const VISIT_FILE_FIELDNAMES = new Set(['photos', 'photo', 'photo1', 'photo2', 'evidence', 'proof']);
+const VISIT_ALLOWED_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+const DATA_URL_REGEX = /^data:([\w/+.-]+);base64,([\s\S]+)$/i;
+
+const normaliseDataUrlArray = (value) => {
+  if (!value) return [];
+  if (Array.isArray(value)) return value.filter(Boolean);
+  if (typeof value === 'string') return [value];
+  return [];
+};
+
+const createFileFromDataUrl = async (dataUrl, userId, position = 0) => {
+  if (typeof dataUrl !== 'string') return null;
+  const trimmed = dataUrl.trim();
+  const match = DATA_URL_REGEX.exec(trimmed);
+  if (!match) return null;
+  const mime = match[1].toLowerCase();
+  if (!VISIT_ALLOWED_MIME.has(mime)) return null;
+  let buffer;
+  try {
+    buffer = Buffer.from(match[2], 'base64');
+  } catch {
+    return null;
+  }
+  if (!buffer || !buffer.length || buffer.length > 8 * 1024 * 1024) return null;
+  const extPart = mime.split('/')[1] || 'png';
+  const ext = extPart.split('+')[0].replace(/[^a-z0-9]/gi, '') || 'png';
+  const filename = `${userId || 'visitor'}-${Date.now()}-${position + 1}.${ext}`;
+  const filepath = path.join(TOUR_VISIT_DIR, filename);
+  await fs.promises.writeFile(filepath, buffer);
+  return {
+    fieldname: 'photo_data_url',
+    originalname: filename,
+    encoding: '7bit',
+    mimetype: mime,
+    destination: TOUR_VISIT_DIR,
+    filename,
+    path: filepath,
+    size: buffer.length,
+  };
+};
+
+const collectVisitFiles = (files) => {
+  if (!files) return [];
+  if (Array.isArray(files)) return files.filter((file) => VISIT_FILE_FIELDNAMES.has(file.fieldname));
+  return Object.values(files).flat().filter((file) => VISIT_FILE_FIELDNAMES.has(file.fieldname));
+};
+
 app.post('/api/uploads', authMiddleware, (req, res) => {
   imageUpload.single('file')(req, res, async (err) => {
     if (err) return res.status(400).json({ error: err.message || 'Upload failed' });
@@ -454,6 +669,178 @@ app.get('/api/tourism/search', async (req, res) => {
   const merged = Array.from(byName.values());
   const items = merged.slice(0, 60);
   res.json({ query: q, near, total: items.length, items });
+});
+
+// ---------- Tourism gamification: visits & ranks ----------
+app.get('/api/tourism/progress', authMiddleware, async (req, res) => {
+  try {
+    const isAdmin = req.user?.role === 'admin';
+    const scopeQuery = String(req.query.scope || 'mine').toLowerCase();
+    const scope = isAdmin ? scopeQuery : 'mine';
+    const limit = req.query.limit;
+    const userId = req.query.userId ? Number(req.query.userId) : undefined;
+    const progress = await fetchTourProgress({
+      requester: { id: req.user.sub, role: req.user.role },
+      scope,
+      limit,
+      userId: userId && Number.isFinite(userId) ? userId : undefined,
+    });
+    res.json(progress);
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load tourism progress' });
+  }
+});
+
+app.post('/api/tourism/visits', authMiddleware, (req, res) => {
+  const middleware = tourVisitUpload.any();
+  middleware(req, res, async (err) => {
+    if (err) return res.status(400).json({ error: err.message || 'Upload failed' });
+    try {
+      const place = (req.body?.place || '').toString().trim();
+      const notes = (req.body?.notes || '').toString().trim();
+      if (!place || place.length < 3) {
+        return res.status(400).json({ error: 'Please provide a location you visited.' });
+      }
+      let files = collectVisitFiles(req.files);
+      if (files.length < 2) {
+        const body = req.body || {};
+        const dataUrls = [
+          ...normaliseDataUrlArray(body.photo_data_urls),
+          ...normaliseDataUrlArray(body['photo_data_urls[]']),
+          ...normaliseDataUrlArray(body.photoDataUrls),
+        ];
+        for (let i = 0; i < dataUrls.length && files.length < 2; i += 1) {
+          const created = await createFileFromDataUrl(dataUrls[i], req.user.sub, files.length);
+          if (created) files.push(created);
+        }
+      }
+      if (files.length < 2) {
+        return res.status(400).json({ error: 'Upload two photos as proof of your visit.' });
+      }
+      const [photo1, photo2] = files;
+      const toPublicUrl = (file) => {
+        const filename = path.basename(file.filename);
+        return `${req.protocol}://${req.get('host')}/uploads/tour-visits/${filename}`;
+      };
+      const photoUrl1 = toPublicUrl(photo1);
+      const photoUrl2 = toPublicUrl(photo2);
+      let insertResult;
+      try {
+        [insertResult] = await pool.query(
+          `
+            INSERT INTO tour_visits
+              (user_id, place, notes, photo_url_1, photo_url_2, status, points_awarded, submitted_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 'pending', 0, NOW(), NOW())
+          `,
+          [req.user.sub, place.slice(0, 255), notes ? notes.slice(0, 1000) : null, photoUrl1, photoUrl2],
+        );
+      } catch (e) {
+        if (e && e.code === 'ER_NO_SUCH_TABLE') {
+          return res.status(400).json({ error: 'Tour visits table missing. Run the SQL migration to create it.' });
+        }
+        throw e;
+      }
+      const insertedId = insertResult.insertId;
+      const [rows] = await pool.query(
+        `
+          SELECT tv.*, u.name AS user_name, u.email AS user_email
+          FROM tour_visits tv
+          LEFT JOIN users u ON u.id = tv.user_id
+          WHERE tv.id = ?
+          LIMIT 1
+        `,
+        [insertedId],
+      );
+      const visit = rows.length ? mapVisitRow(rows[0]) : null;
+      const progress = await fetchTourProgress({
+        requester: { id: req.user.sub, role: req.user.role },
+        scope: 'mine',
+        limit: req.query.limit,
+      });
+      res.status(201).json({ visit, progress });
+    } catch (e) {
+      res.status(500).json({ error: e.message || 'Failed to log visit' });
+    }
+  });
+});
+
+app.patch('/api/tourism/visits/:id', authMiddleware, async (req, res) => {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+  const visitId = Number(req.params.id);
+  if (!visitId) return res.status(400).json({ error: 'Invalid visit id' });
+  const { status, points, adminNote } = req.body || {};
+  if (!['approved', 'rejected'].includes(status)) {
+    return res.status(400).json({ error: 'Status must be approved or rejected' });
+  }
+  const note = adminNote ? String(adminNote).slice(0, 1000) : null;
+  const awardedPoints =
+    status === 'approved'
+      ? Math.max(0, Number.isFinite(Number(points)) && Number(points) > 0 ? Number(points) : TOUR_POINTS_PER_APPROVAL)
+      : 0;
+  let existingRows;
+  try {
+    [existingRows] = await pool.query(
+      `
+        SELECT tv.*, u.name AS user_name, u.email AS user_email
+        FROM tour_visits tv
+        LEFT JOIN users u ON u.id = tv.user_id
+        WHERE tv.id = ?
+        LIMIT 1
+      `,
+      [visitId],
+    );
+  } catch (e) {
+    if (e && e.code === 'ER_NO_SUCH_TABLE') {
+      return res.status(400).json({ error: 'Tour visits table missing. Run the SQL migration to create it.' });
+    }
+    return res.status(500).json({ error: 'Failed to load visit' });
+  }
+  if (!existingRows.length) {
+    return res.status(404).json({ error: 'Visit not found' });
+  }
+  const existing = existingRows[0];
+  try {
+    await pool.query(
+      `
+        UPDATE tour_visits
+        SET status = ?, points_awarded = ?, admin_note = ?, admin_id = ?, reviewed_at = NOW(), updated_at = NOW()
+        WHERE id = ?
+      `,
+      [status, awardedPoints, note, req.user.sub, visitId],
+    );
+  } catch (e) {
+    return res.status(500).json({ error: 'Failed to update visit' });
+  }
+  const [updatedRows] = await pool.query(
+    `
+      SELECT tv.*, u.name AS user_name, u.email AS user_email
+      FROM tour_visits tv
+      LEFT JOIN users u ON u.id = tv.user_id
+      WHERE tv.id = ?
+      LIMIT 1
+    `,
+    [visitId],
+  );
+  const visit = updatedRows.length ? mapVisitRow(updatedRows[0]) : null;
+  const pending = await fetchTourProgress({
+    requester: { id: req.user.sub, role: req.user.role },
+    scope: 'pending',
+    limit: req.query.limit,
+  });
+  let userProgress = null;
+  try {
+    userProgress = await fetchTourProgress({
+      requester: { id: req.user.sub, role: req.user.role },
+      scope: 'user',
+      userId: existing.user_id,
+      limit: req.query.limit,
+    });
+  } catch {
+    userProgress = null;
+  }
+  res.json({ visit, pending, userProgress });
 });
 
 // ---------- Student: universities/libraries/schools ----------
