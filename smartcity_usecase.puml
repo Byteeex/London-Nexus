@@ -1,95 +1,59 @@
-@startuml smartcity_usecase
-title Smart City Web Application — Use Case Diagram
-
+@startuml
+title Smart City Platform – Use Case Diagram
 left to right direction
-skinparam packageStyle rectangle
 skinparam shadowing false
-skinparam usecase {
-  BorderColor #4B5563
-  BackgroundColor #F3F4F6
-  ArrowColor #111827
-}
-skinparam actor {
-  BorderColor #111827
-  BackgroundColor #FFFFFF
-}
 
-actor Admin as A
-actor "Visitor" as V
-actor "Student User" as S
-actor "Job Seeker" as J
-actor "Business User" as B
+actor Visitor
+actor Explorer
+actor Admin
 
-package "Smart City Web Application" {
-  package "Authentication" as AUTH {
-    usecase "Login" as UC_Login
-    usecase "Sign up" as UC_Signup
-    usecase "Reset password" as UC_ResetPwd
-  }
+Explorer --|> Visitor
+Admin --|> Explorer
 
-  package "Administration" as ADM {
-    usecase "Manage users" as UC_ManageUsers
-    usecase "Manage content\n(Add/Update/Delete)" as UC_ManageContent
-    usecase "Approve submissions" as UC_ApproveData
-    usecase "View audit logs" as UC_ViewLogs
-  }
+rectangle "Smart City Platform" {
+  usecase "Search Civic Data Sets\n(Jobs, Tourism, Student, Business)" as UC_Search
+  usecase "Explore Mobility Map" as UC_Mobility
+  usecase "Create Account / Login" as UC_Auth
 
-  package "Tourism" as TOUR {
-    usecase "Search hotels/\nrestaurants/attractions" as UC_SearchTourism
-    usecase "View map & landmarks" as UC_ViewMap
-    usecase "Save favourites" as UC_SaveFavorites_Tourism
-    usecase "Bookings (external)" as UC_Bookings
-  }
+  usecase "Manage Profile & Avatar" as UC_Profile
+  usecase "Submit Tourism Visit" as UC_SubmitVisit
+  usecase "Upload Visit Photos" as UC_UploadProof
+  usecase "View Tour Progress" as UC_TourProgress
+  usecase "Fetch Personal\nRecommendations" as UC_Recs
+  usecase "Manage Personal Uploads" as UC_Uploads
 
-  package "Student" as STUD {
-    usecase "Search schools/\nuniversities/libraries" as UC_SearchEdu
-    usecase "Get directions" as UC_GetDirections
-    usecase "Save favourites" as UC_SaveFavorites_Student
-  }
-
-  package "Job Applicant" as JOBS {
-    usecase "Search jobs" as UC_SearchJobs
-    usecase "Apply (external)" as UC_ApplyJobs
-    usecase "Set job alerts" as UC_SetAlerts
-    usecase "Save favourites" as UC_SaveFavorites_Jobs
-  }
-
-  package "Business" as BIZ {
-    usecase "Search business centres\n& industries" as UC_SearchBiz
-    usecase "Read business news\n& opportunities" as UC_ReadNews
-    usecase "Save favourites" as UC_SaveFavorites_Biz
-  }
+  usecase "Moderate Tour Submissions" as UC_Moderate
+  usecase "Award Explorer Points" as UC_AwardPoints
+  usecase "Audit Media Library" as UC_Audit
+  usecase "Operate Admin Dashboard" as UC_AdminDash
 }
 
-' Actor associations
-A --> UC_Login
-A --> UC_ViewLogs
-A --> UC_ManageUsers
-A --> UC_ManageContent
-A --> UC_ApproveData
+Visitor --> UC_Search
+Visitor --> UC_Mobility
+Visitor --> UC_Auth
 
-V --> UC_Login
-V --> UC_Signup
-V --> UC_ResetPwd
-V --> UC_SearchTourism
-V --> UC_ViewMap
-V --> UC_SaveFavorites_Tourism
-V --> UC_Bookings
+Explorer --> UC_Profile
+Explorer --> UC_SubmitVisit
+Explorer --> UC_TourProgress
+Explorer --> UC_Uploads
 
-S --> UC_Login
-S --> UC_SearchEdu
-S --> UC_GetDirections
-S --> UC_SaveFavorites_Student
+UC_SubmitVisit ..> UC_UploadProof : <<include>>
+UC_TourProgress ..> UC_Recs : <<include>>
 
-J --> UC_Login
-J --> UC_SearchJobs
-J --> UC_ApplyJobs
-J --> UC_SetAlerts
-J --> UC_SaveFavorites_Jobs
+Admin --> UC_Moderate
+Admin --> UC_Audit
+Admin --> UC_AdminDash
+UC_Moderate ..> UC_AwardPoints : <<include>>
 
-B --> UC_Login
-B --> UC_SearchBiz
-B --> UC_ReadNews
-B --> UC_SaveFavorites_Biz
+note right of UC_Search
+  Uses `/api/jobs`, `/api/tourism`,
+  `/api/student`, `/api/business`
+  endpoints exposed by Express.
+end note
 
+note bottom of UC_AdminDash
+  Admin dashboard in the React
+  SPA calls authenticated endpoints
+  to inspect visit queues and system stats.
+end note
 @enduml

@@ -1,122 +1,65 @@
 @startuml
-title Smart City Web Application — ER Diagram (Logical)
-
+title Smart City Platform – Entity Relationship Diagram
+hide circle
 skinparam linetype ortho
-hide methods
-hide stereotypes
+skinparam shadowing false
 
-entity "USERS" as USERS {
-  * id : uuid <<PK>>
+entity "users" as users {
+  *id : BIGINT
   --
-  name : varchar
-  email : varchar <<UK>>
-  password_hash : varchar
-  role : varchar <<ADMIN|VISITOR|STUDENT|JOBSEEKER|BUSINESS>>
-  created_at : timestamp
+  name : VARCHAR(120)
+  email : VARCHAR(190) <<unique>>
+  password_hash : VARCHAR(255)
+  avatar_url : VARCHAR(500)
+  role : ENUM('user','admin')
+  last_login_at : DATETIME
+  created_at : DATETIME
+  updated_at : DATETIME
 }
 
-entity "SESSIONS" as SESSIONS {
-  * id : uuid <<PK>>
+entity "images" as images {
+  *id : BIGINT
   --
-  user_id : uuid <<FK USERS.id>>
-  issued_at : timestamp
-  expires_at : timestamp
+  user_id : BIGINT <<FK>>
+  title : VARCHAR(255)
+  filename : VARCHAR(255)
+  url : VARCHAR(700)
+  mime : VARCHAR(100)
+  size : BIGINT
+  created_at : DATETIME
+  updated_at : DATETIME
 }
 
-entity "CATEGORIES" as CATEGORIES {
-  * id : uuid <<PK>>
+entity "tour_visits" as visits {
+  *id : BIGINT
   --
-  name : varchar
-  module : varchar <<tourism|student|job|business>>
+  user_id : BIGINT <<FK>>
+  place : VARCHAR(255)
+  notes : VARCHAR(1000)
+  photo_url_1 : VARCHAR(700)
+  photo_url_2 : VARCHAR(700)
+  status : ENUM('pending','approved','rejected')
+  points_awarded : INT
+  admin_note : VARCHAR(1000)
+  admin_id : BIGINT <<FK>>
+  submitted_at : DATETIME
+  reviewed_at : DATETIME
+  updated_at : DATETIME
 }
 
-entity "PLACES" as PLACES {
-  * id : uuid <<PK>>
-  --
-  name : varchar
-  description : text
-  lat : decimal
-  lng : decimal
-  address : varchar
-  category_id : uuid <<FK CATEGORIES.id>>
-  rating : float
-  website : varchar
-  phone : varchar
-  type : varchar <<HOTEL|RESTAURANT|ATTRACTION>>
-  stars : int <<nullable>>
-  cuisine : varchar <<nullable>>
-  opening_hours : varchar <<nullable>>
-}
+users ||--o{ images : "uploads"
+users ||--o{ visits : "submits"
+users ||..o{ visits : "reviews\n(admin_id)" 
 
-entity "INSTITUTIONS" as INSTITUTIONS {
-  * id : uuid <<PK>>
-  --
-  name : varchar
-  type : varchar <<UNIVERSITY|COLLEGE|LIBRARY>>
-  lat : decimal
-  lng : decimal
-  address : varchar
-  website : varchar
-  category_id : uuid <<FK CATEGORIES.id>>
-}
+note right of visits
+  `tour_visits` rows store explorer
+  submissions logged from the Tourism page.
+  Each record keeps two proof photos,
+  moderation status, and awarded points.
+end note
 
-entity "COMPANIES" as COMPANIES {
-  * id : uuid <<PK>>
-  --
-  name : varchar
-  industry : varchar
-  website : varchar
-}
-
-entity "JOB_POSTINGS" as JOB_POSTINGS {
-  * id : uuid <<PK>>
-  --
-  company_id : uuid <<FK COMPANIES.id>>
-  title : varchar
-  description : text
-  location : varchar
-  employment_type : varchar
-  posted_at : timestamp
-  apply_url : varchar
-}
-
-entity "BUSINESS_CENTERS" as BUSINESS_CENTERS {
-  * id : uuid <<PK>>
-  --
-  name : varchar
-  lat : decimal
-  lng : decimal
-  address : varchar
-  info : text
-  category_id : uuid <<FK CATEGORIES.id>>
-}
-
-entity "REVIEWS" as REVIEWS {
-  * id : uuid <<PK>>
-  --
-  user_id : uuid <<FK USERS.id>>
-  place_id : uuid <<FK PLACES.id>>
-  score : int
-  comment : text
-  created_at : timestamp
-}
-
-entity "FAVOURITES" as FAVOURITES {
-  * id : uuid <<PK>>
-  --
-  user_id : uuid <<FK USERS.id>>
-  target_id : uuid
-  target_type : varchar <<PLACE|JOB_POSTING|INSTITUTION|BUSINESS_CENTER>>
-  saved_at : timestamp
-}
-
-USERS ||--o{ SESSIONS : has
-USERS ||--o{ REVIEWS : writes
-USERS ||--o{ FAVOURITES : saves
-CATEGORIES ||--o{ PLACES : categorizes
-CATEGORIES ||--o{ INSTITUTIONS : categorizes
-CATEGORIES ||--o{ BUSINESS_CENTERS : categorizes
-PLACES ||--o{ REVIEWS : receives
-COMPANIES ||--o{ JOB_POSTINGS : offers
-
+note bottom of images
+  Multer saves files to `backend/uploads`
+  while metadata lives in `images`.
+end note
 @enduml

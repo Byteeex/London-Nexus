@@ -1,133 +1,152 @@
 @startuml
-title Smart City Web Application — Class Diagram
-
+title Smart City Platform – Key Classes
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
 skinparam shadowing false
-skinparam class {
-  BackgroundColor #FFFFFF
-  BorderColor #111827
-}
-hide circle
-' show methods
 
-class User {
-  +UUID id
-  +String name
-  +String email
-  -String passwordHash
-  +Role role
-  +DateTime createdAt
-  ..Behaviors..
-  +login()
-  +resetPassword()
-}
+package "Frontend (Vite + React 18)" {
+  class App <<Component>> {
+    +mode : 'light' | 'dark'
+    +user : UserSession
+    -tourProgressMine : TourSummary
+    -tourProgressPending : TourSummary
+    +useLocal(key, fallback)
+    +refreshTourMine()
+    +refreshTourPending()
+  }
 
-class Admin {
-  +approveSubmission()
-  +banUser()
-}
-User <|-- Admin
+  class Layout <<Component>> {
+    +user : UserSession
+    +onToggleTheme()
+    +onLogin()
+    +onSignup()
+    +onLogout()
+  }
 
-class Session {
-  +UUID id
-  +UUID userId
-  +DateTime issuedAt
-  +DateTime expiresAt
-}
-User "1" -- "0..*" Session : creates >
+  class TourismPage <<Component>> {
+    -items : TourismResult[]
+    -visits : Visit[]
+    -photoSlots : PhotoSlot[2]
+    -recommendations : Recommendation[]
+    +runSearch(filters)
+    +handleSubmitVisit()
+    +loadRecommendations()
+    +handlePrefillVisit(title)
+  }
 
-abstract class Place {
-  +UUID id
-  +String name
-  +String description
-  +Location location
-  +Category category
-  +List<String> photos
-  +float rating
-}
+  class ResultCard <<Component>> {
+    +title : string
+    +subtitle : string
+    +meta : string[]
+    +primaryAction()
+    +secondaryAction()
+  }
 
-class Hotel {
-  +int stars
-  +String phone
-  +String website
-}
-class Restaurant {
-  +String cuisine
-  +String phone
-  +String website
-}
-class Attraction {
-  +String type
-  +String openingHours
-  +String website
+  class ApiClient <<Module>> {
+    +API_BASE : string
+    +fetchJSON(path) : Promise
+    +authFetchJSON(path, options) : Promise
+  }
+
+  App o-- Layout : renders
+  App o-- TourismPage : route /tourism
+  TourismPage --> ApiClient : REST calls
+  TourismPage --> ResultCard : renders grid
 }
 
-Place <|-- Hotel
-Place <|-- Restaurant
-Place <|-- Attraction
+package "Backend (Node + Express)" {
+  class SmartCityServer <<Express>> {
+    +pool : mysql.Pool
+    +transitHub : TransitHub
+    +uploadStorage : Multer
+    +start()
+    +handleAuthRoutes()
+    +handleTourismRoutes()
+    +handleUploads()
+  }
 
-class Review {
-  +UUID id
-  +int score
-  +String comment
-  +DateTime createdAt
+  class ExplorerProfileFactory <<Service>> {
+    +analyseVisitAffinities(visits) : Map
+    +buildExplorerProfile(user, visits) : ExplorerProfile
+  }
+
+  class RecommendationEngine {
+    -profile : ExplorerProfile
+    -experiences : Experience[]
+    -generatedAt : Date
+    +rankExperiences(limit) : Recommendation[]
+    +buildResponse(limit) : RecommendationPayload
+  }
+
+  class ExplorerProfile {
+    +user : User
+    +visits : Visit[]
+    +affinity : Map
+    +getPreferredTags() : string[]
+    +scoreExperience(exp) : number
+    +buildNarrative(exp) : string
+  }
+
+  class FoodieExplorerProfile
+  class CultureExplorerProfile
+  class NightOwlExplorerProfile
+  class NatureExplorerProfile
+  class FamilyExplorerProfile
+
+  abstract class TransitService {
+    #mode : string
+    #stops : Stop[]
+    +listStops() : Stop[]
+    +getStatus() : Status
+    +getArrivals(stopId, limit) : Arrival[]
+  }
+
+  class TubeService
+  class BusService
+  class BikeShareService
+
+  class TransitHub {
+    -services : TransitService[*]
+    +registerService(service)
+    +getModes() : ModeSummary[]
+    +searchStops(query) : StopMatch[]
+    +getArrivals(mode, stopId, limit)
+  }
+
+  class MySQLPool <<MySQL>> {
+    +query(sql, params) : Promise
+    +getConnection()
+  }
 }
-User "1" -- "0..*" Review : writes >
-Place "1" -- "0..*" Review : receives >
 
-class Institution {
-  +UUID id
-  +String name
-  +String type  <<University/College/Library>>
-  +Location location
-  +String website
-}
+ApiClient --> SmartCityServer : HTTPS requests
+SmartCityServer --> ExplorerProfileFactory : builds explorer profile
+SmartCityServer --> RecommendationEngine : generates recs
+RecommendationEngine --> ExplorerProfile : uses
+ExplorerProfile <|-- FoodieExplorerProfile
+ExplorerProfile <|-- CultureExplorerProfile
+ExplorerProfile <|-- NightOwlExplorerProfile
+ExplorerProfile <|-- NatureExplorerProfile
+ExplorerProfile <|-- FamilyExplorerProfile
 
-class Company {
-  +UUID id
-  +String name
-  +String industry
-  +String website
-}
-class JobPosting {
-  +UUID id
-  +String title
-  +String description
-  +String location
-  +String employmentType
-  +DateTime postedAt
-  +apply(url)
-}
-Company "1" -- "0..*" JobPosting : offers >
+SmartCityServer --> TransitHub : mobility endpoints
+TransitHub o-- TransitService
+TransitService <|-- TubeService
+TransitService <|-- BusService
+TransitService <|-- BikeShareService
 
-class BusinessCenter {
-  +UUID id
-  +String name
-  +Location location
-  +String info
-}
+SmartCityServer --> MySQLPool : persist users, uploads, visits
 
-class Location {
-  +double lat
-  +double lng
-  +String address
-}
+note bottom of SmartCityServer
+  `server.js` wires authentication,
+  tourism, jobs, student, business,
+  transit, and uploads routes.
+end note
 
-class Category {
-  +UUID id
-  +String name
-  +String module  <<tourism/student/job/business>>
-}
-
-class Favourite {
-  +UUID id
-  +UUID targetId
-  +String targetType <<Place/JobPosting/Institution/BusinessCenter>>
-  +DateTime savedAt
-}
-
-User "1" -- "0..*" Favourite : saves >
-Category "1" -- "0..*" Place : categorizes >
-Category "1" -- "0..*" Institution : categorizes >
-Category "1" -- "0..*" BusinessCenter : categorizes >
-
+note bottom of ExplorerProfile
+  Profiles live under
+  backend/services/tourism
+  and are mirrored on the
+  frontend for rank badges.
+end note
 @enduml

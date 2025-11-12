@@ -876,6 +876,28 @@ function Tourism({ user, progress, loading: progressLoading, onRefresh }) {
   const RankIcon = currentRank.icon || UNRANKED_RANK.icon
   const rankAccent = currentRank.accent || UNRANKED_RANK.accent
 
+  const loadRecommendations = React.useCallback(async () => {
+    if (!isAuthenticated) {
+      setRecommendations([])
+      setRecommendationsProfile(null)
+      setRecommendationsError('')
+      return
+    }
+    setRecommendationsLoading(true)
+    setRecommendationsError('')
+    try {
+      const data = await authFetchJSON('/api/tourism/recommendations')
+      setRecommendations(Array.isArray(data?.recommendations) ? data.recommendations : [])
+      setRecommendationsProfile(data?.profile || null)
+    } catch (err) {
+      setRecommendations([])
+      setRecommendationsProfile(null)
+      setRecommendationsError(err.message || 'Unable to load personalised picks right now.')
+    } finally {
+      setRecommendationsLoading(false)
+    }
+  }, [isAuthenticated])
+
   React.useEffect(() => {
     if (isAuthenticated) {
       loadRecommendations()
@@ -940,28 +962,6 @@ function Tourism({ user, progress, loading: progressLoading, onRefresh }) {
     },
     [],
   )
-
-  const loadRecommendations = React.useCallback(async () => {
-    if (!isAuthenticated) {
-      setRecommendations([])
-      setRecommendationsProfile(null)
-      setRecommendationsError('')
-      return
-    }
-    setRecommendationsLoading(true)
-    setRecommendationsError('')
-    try {
-      const data = await authFetchJSON('/api/tourism/recommendations')
-      setRecommendations(Array.isArray(data?.recommendations) ? data.recommendations : [])
-      setRecommendationsProfile(data?.profile || null)
-    } catch (err) {
-      setRecommendations([])
-      setRecommendationsProfile(null)
-      setRecommendationsError(err.message || 'Unable to load personalised picks right now.')
-    } finally {
-      setRecommendationsLoading(false)
-    }
-  }, [isAuthenticated])
 
   const handleSubmitVisit = React.useCallback(
     async (event) => {
